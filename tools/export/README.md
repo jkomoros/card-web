@@ -1,8 +1,8 @@
 # card-web-export
 
-Keeps a folder on your Mac filled with your card-web cards, one markdown note
-per card, updated every hour. Point Weaver at that folder and your cards show
-up there.
+Keeps a folder on your Mac filled with your card-web cards (by default, the
+ones tagged bits-and-bobs), one markdown note per card, updated every hour.
+Point Weaver at that folder and your cards show up there.
 
 It only ever *reads*, and only cards your own card-web account is allowed to
 see. (One gap: if you may see unpublished cards only because you wrote or
@@ -93,10 +93,11 @@ CARD_WEB_OUTPUT_DIR="$HOME/Documents/card-web-notes" \
   bash -c "$(curl -fsSL https://raw.githubusercontent.com/jkomoros/card-web/master/tools/export/install.sh)"
 ```
 
-Optional: `CARD_WEB_COLLECTION` picks which cards to export (default:
-`everything`, i.e. every card the account can see; e.g.
-`everything/bits-and-bobs` for one tag). The installer exits non-zero, with a
-one-line reason, if anything is wrong.
+Optional: `CARD_WEB_COLLECTION` picks which cards to export. The default is
+`everything/bits-and-bobs`, the cards tagged bits-and-bobs that the account
+can see. Use `everything` for every card the account can see (needed on a
+card-web site that has no bits-and-bobs tag). The installer
+exits non-zero, with a one-line reason, if anything is wrong.
 
 ---
 

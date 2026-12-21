@@ -14,7 +14,7 @@
 # behalf):
 #   CARD_WEB_KEY            the connector key (cwk1....)
 #   CARD_WEB_OUTPUT_DIR     the notes folder (default ~/Documents/card-web-notes)
-#   CARD_WEB_COLLECTION     which cards (default: everything you can see)
+#   CARD_WEB_COLLECTION     which cards (default: everything/bits-and-bobs)
 #   CARD_WEB_EXPORT_VERSION which release to install (default below)
 #
 # See tools/export/README.md.
@@ -152,14 +152,14 @@ case "$OUTPUT" in
 esac
 mkdir -p "$OUTPUT"
 OUTPUT="$(cd "$OUTPUT" && pwd -P)"
-COLLECTION="${CARD_WEB_COLLECTION:-${SAVED_COLLECTION:-everything}}"
+COLLECTION="${CARD_WEB_COLLECTION:-${SAVED_COLLECTION:-everything/bits-and-bobs}}"
 printf 'output=%s\ncollection=%s\n' "$OUTPUT" "$COLLECTION" > "$CONFIG"
 
 # --- First run, in the foreground, so problems show up now ---
 
 mkdir -p "$(dirname "$LOG_FILE")"
 say ""
-say "Exporting your cards now (the very first export reads everything, so it can take a minute)..."
+say "Exporting your cards (collection: $COLLECTION) now. The very first export reads everything, so it can take a minute..."
 set +e
 "$NODE_BIN" "$JS" --key-file "$KEY_FILE" --collection "$COLLECTION" --state-dir "$APP_DIR/state" --markdown "$OUTPUT" --full-refresh-days "$FULL_REFRESH_DAYS" 2>&1 | tee -a "$LOG_FILE"
 STATUS="${PIPESTATUS[0]}"
@@ -167,7 +167,12 @@ set -e
 if [ "$STATUS" = "3" ]; then
 	fail "that key no longer works. Open card-web → Connect an export tool, make a new key, and run this again."
 elif [ "$STATUS" != "0" ]; then
-	fail "the export failed (see above, and $LOG_FILE). Nothing was scheduled."
+	fail "the export failed (see above, and $LOG_FILE). Nothing was scheduled. If it says the collection's filter is unsupported, set CARD_WEB_COLLECTION (e.g. CARD_WEB_COLLECTION=everything) and run this again."
+fi
+if [ -z "$(ls -A "$OUTPUT/cards" 2>/dev/null)" ]; then
+	say ""
+	say "Note: no cards were exported. This account sees no cards in the collection $COLLECTION."
+	say "If that is unexpected, run this again with CARD_WEB_COLLECTION set (e.g. CARD_WEB_COLLECTION=everything)."
 fi
 
 # --- The hourly schedule ---
