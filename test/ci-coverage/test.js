@@ -117,6 +117,38 @@ describe('CI covers everything the local suite does', () => {
 		}
 	});
 
+	it('gates on lint', () => {
+		//eslint was configured for years and never run, so findings piled up
+		//(233 at #772) and "fix lint in a file you are editing" depended on the
+		//author remembering a command nothing mentioned. Lint rides inside
+		//test:ci rather than as its own workflow step so the local gate agents
+		//run before landing is the same gate CI runs. The equality checks above
+		//keep test and test:ci in step; this keeps lint in both, and keeps it
+		//pointed at the trees it is meant to cover.
+		assert.ok(suites('test:ci').includes('test:lint'), 'test:ci must run test:lint');
+		assert.strictEqual(pkg.scripts['test:lint'], 'npm run lint', 'test:lint must be exactly `npm run lint`');
+		const lint = pkg.scripts.lint || '';
+		assert.ok(/^eslint\s/.test(lint), 'npm run lint must run eslint');
+		//The ways a lint script quietly stops gating: swallowing the exit code,
+		//or carving trees back out on the command line.
+		for (const escape of ['||', ';', '--ignore-pattern', '--no-error-on-unmatched-pattern']) {
+			assert.ok(!lint.includes(escape), `npm run lint must not contain ${escape}`);
+		}
+		for (const tree of ['src/', 'shared/', 'test/']) {
+			assert.ok(lint.split(/\s+/).includes(tree), `npm run lint must cover ${tree}`);
+		}
+		//--ext is what makes eslint 8 visit a future .mjs/.cjs under src/ or
+		//shared/; under test/ the override's file globs already reach them.
+		assert.ok(/--ext\s+\S*\.mjs/.test(lint) && /--ext\s+\S*\.cjs/.test(lint), 'npm run lint must include .mjs and .cjs');
+		//And the other place a tree can be carved out: .eslintignore may hold
+		//build output, never a source tree.
+		const ignored = fs.readFileSync(new URL('../../.eslintignore', import.meta.url), 'utf8')
+			.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+		for (const pattern of ignored) {
+			assert.ok(!/^\/?(src|shared|test)(\/\*{0,2})?$/.test(pattern), `.eslintignore must not exclude a whole source tree: ${pattern}`);
+		}
+	});
+
 	it('is wired to a workflow that actually runs test:ci', () => {
 		const workflow = fs.readFileSync(new URL('../../.github/workflows/test.yml', import.meta.url), 'utf8');
 		assert.ok(workflow.includes('npm run test:ci'), 'the workflow must run test:ci');

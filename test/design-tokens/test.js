@@ -100,7 +100,7 @@ describe('design tokens (HS-4.1)', () => {
 			.filter(ref => !LOCAL_PARAMETERS.has(ref.token));
 		assert.ok(withFallback.length <= FALLBACK_BUDGET,
 			`var() fallbacks rose to ${withFallback.length} (budget ${FALLBACK_BUDGET}). §4.1 forbids them because a ` +
-			`fallback conceals a missing token instead of protecting against one:\n` +
+			'fallback conceals a missing token instead of protecting against one:\n' +
 			withFallback.map(ref => `${ref.file}: ${ref.token}`).join('\n'));
 	});
 });

@@ -23,8 +23,6 @@ import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 
-const SRC = path.join(process.cwd(), 'src');
-
 const sourceFiles = (dir) => fs.readdirSync(dir, {withFileTypes: true}).flatMap(entry => {
 	const full = path.join(dir, entry.name);
 	if (entry.isDirectory()) return sourceFiles(full);
@@ -111,7 +109,7 @@ describe('atomic group balance', () => {
 		//actually closes. This pin stays as the cheap always-on guard, and
 		//because the hole it closes was demonstrated, not theorised.
 		const text = fs.readFileSync(path.join(process.cwd(), 'src', 'actions', 'data.ts'), 'utf8');
-		const registered = text.indexOf(`registerAuxWriteExecutor('card-create'`);
+		const registered = text.indexOf("registerAuxWriteExecutor('card-create'");
 		assert.ok(registered > 0, 'the card-create executor must exist');
 		//The body is a named function (#775: it re-runs itself once, as a
 		//replay, after a refused commit), and the registration delegates to it.

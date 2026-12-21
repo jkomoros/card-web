@@ -1,7 +1,7 @@
 {
     "env": {
         "browser": true,
-        "es6": true,
+        "es2022": true,
         "node": true
     },
     "parser": "@typescript-eslint/parser",
@@ -29,7 +29,8 @@
         ],
         "quotes": [
             "error",
-            "single"
+            "single",
+            { "avoidEscape": true }
         ],
         "semi": [
             "error",
@@ -48,6 +49,7 @@
             {
                 "varsIgnorePattern": "^_",
                 "argsIgnorePattern": "^_",
+                "caughtErrorsIgnorePattern": "^_",
                 "ignoreRestSiblings": true
             }
         ]

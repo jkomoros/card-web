@@ -107,18 +107,18 @@ class LimitWarning extends connect(store)(LitElement) {
 		//unverified rather than seeing an unlabeled (and briefly stale) list.
 		const showCorpusStatus = this._corpusStatus === 'stale' || this._corpusStatus === 'degraded' || this._corpusStatus === 'fallback' || this._corpusStatus === 'loading';
 
-			if (loadingUnpublished || showCorpusStatus) {
+		if (loadingUnpublished || showCorpusStatus) {
 
-				const classes = {
-					container: true,
-					//A routine boot status should read as quietly as the app's
-					//other placeholder copy ('No notes for this card'), not as
-					//a warning.
-					loading: (loadingUnpublished && !showCorpusStatus) || this._corpusStatus === 'loading',
-					tight: this.tight
-				};
+			const classes = {
+				container: true,
+				//A routine boot status should read as quietly as the app's
+				//other placeholder copy ('No notes for this card'), not as
+				//a warning.
+				loading: (loadingUnpublished && !showCorpusStatus) || this._corpusStatus === 'loading',
+				tight: this.tight
+			};
 
-				return html`
+			return html`
 					<div
 						class=${classMap(classes)}
 						role='note'

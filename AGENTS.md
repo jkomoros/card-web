@@ -260,6 +260,12 @@ than it claims. If you add a suite, that assertion is what will tell you.
 Run the full suite before landing on `master`, not just the suite you think you
 touched.
 
+`test:ci` ends with `test:lint` (`npm run lint`: eslint over `src/`, `shared/`,
+`test/`), so a lint error fails the gate like any test. `npx eslint --fix <file>`
+handles most of it — but check the diff: `indent` fixes never reach inside
+`html`/`css` template literals, and should not be hand-"fixed" there either,
+since that whitespace is rendered output.
+
 ---
 
 ## Commit messages

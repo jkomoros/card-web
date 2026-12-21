@@ -1,3 +1,5 @@
 build/*
 lib/*
 functions/lib/*
+# shared/ compiles to here (build:shared); CI lints after building.
+shared/dist/*

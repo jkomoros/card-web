@@ -5,6 +5,9 @@
 # is gitignored and correctly absent here. That is the ONLY suite skipped, and
 # test/ci-coverage asserts that, so this workflow cannot silently drift into
 # running less than it claims.
+#
+# Lint is not a separate step: `test:ci` ends with `test:lint`, so the gate an
+# agent runs locally before landing is the same one this runs (#772).
 name: test
 
 on:
