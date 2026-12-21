@@ -55,6 +55,11 @@ describe('Collection Composer interactions', () => {
 	//The action that sets the ACTIVE collection, so afterEach can put it back.
 	//See the note there.
 	let updateCollection;
+	//The deployment's configured public domain, as the dialog itself reads it.
+	//It differs by config: a real deployment sets one, and CI's
+	//config.SAMPLE.json sets none — so a test that pastes a literal host is a
+	//test of one laptop's config.SECRET.json.
+	let SITE_DOMAIN;
 	const openActionName = () => `Open this collection (${shortcutKeys('commit-collection-composer')})`;
 
 	before(async () => {
@@ -69,6 +74,7 @@ describe('Collection Composer interactions', () => {
 			UPDATE_PAGE,
 		} = await import('../../lib/src/actions.js'));
 		({ CollectionDescription } = await import('../../lib/src/collection_description.js'));
+		({ SITE_DOMAIN } = await import('../../lib/src/config.GENERATED.SECRET.js'));
 		await import('../../lib/src/components/configure-collection-dialog.js');
 		//Picking a card is find-dialog's job now (HS-5), so the picker has to be
 		//really mounted: its Escape binding only exists while it is open, and
@@ -3230,14 +3236,29 @@ describe('Collection Composer interactions', () => {
 		await dialog.updateComplete;
 		await dialog.updateComplete;
 		const input = dialog.shadowRoot.querySelector('#collection-source-input');
-		//The configured site_domain, which is not the origin this client runs on.
-		input.value = 'https://thecompendium.cards/c/main/starred/';
-		input.dispatchEvent(new InputEvent('input', { bubbles: true }));
-		await settleRender(dialog);
-		assert.match(dialog.shadowRoot.querySelector('.source-status').textContent, /Ready to open/,
-			'the deployment’s own public address is still accepted');
-		assert.match(dialog.shadowRoot.textContent, /From thecompendium\.cards, opened in this app/);
-		assert.doesNotMatch(dialog.shadowRoot.textContent, /canonical form/);
+		//The translated-origin copy is reachable only where site_domain is
+		//configured (and differs from this JSDOM's example.com). Under CI's
+		//config.SAMPLE.json it is not, so CI exercises only the refusal branch;
+		//see #793 for covering the copy independent of config.
+		if (SITE_DOMAIN) {
+			//The configured site_domain, which is not the origin this client runs on.
+			input.value = `https://${SITE_DOMAIN}/c/main/starred/`;
+			input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+			await settleRender(dialog);
+			assert.match(dialog.shadowRoot.querySelector('.source-status').textContent, /Ready to open/,
+				'the deployment’s own public address is still accepted');
+			assert.ok(dialog.shadowRoot.textContent.includes(`From ${SITE_DOMAIN}, opened in this app`));
+			assert.doesNotMatch(dialog.shadowRoot.textContent, /canonical form/);
+		} else {
+			//A deployment with no site_domain trusts its own origin only: a
+			//foreign host is not translated, so nothing may claim it was.
+			input.value = 'https://thecompendium.cards/c/main/starred/';
+			input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+			await settleRender(dialog);
+			assert.doesNotMatch(dialog.shadowRoot.querySelector('.source-status').textContent, /Ready to open/,
+				'with no site_domain configured, another host is not accepted');
+			assert.doesNotMatch(dialog.shadowRoot.textContent, /opened in this app/);
+		}
 
 		//A same-origin route keeps the copy it had.
 		input.value = '';
