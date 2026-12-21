@@ -29,17 +29,18 @@ jobs:
 
       # The Firestore emulator is a Java process. ubuntu-latest ships a JDK,
       # but pinning one means a runner image change cannot quietly break the
-      # three emulator-backed suites.
+      # emulator-backed suites. 21 is the floor of the pinned firebase-tools
+      # (15.x refuses to start an emulator on older Java).
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
-      # firebase-tools is not a dependency of this project — the suite calls a
-      # globally installed `firebase`. Install it explicitly rather than relying
-      # on whatever the runner happens to have.
-      - name: Install firebase-tools
-        run: npm install -g firebase-tools@13
+      # firebase-tools is a pinned devDependency (#713), so `npm ci` below
+      # installs it and every npm script resolves `firebase` to that version.
+      # There is deliberately no global install: a second, different CLI on the
+      # PATH is how a deploy of a decommissioned runtime came to fail with a
+      # misleading message instead of the real one.
 
       # This installs shared/'s toolchain too, which is the whole story: there
       # is no `npm ci --prefix shared` step because shared/ has no runtime deps

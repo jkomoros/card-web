@@ -1,4 +1,4 @@
-import { runSync } from './util.js';
+import { FIREBASE_BIN, runSync } from './util.js';
 
 type DeployFlags = {
 	openaiEnabled: boolean;
@@ -43,10 +43,10 @@ export const deployFirebase = (flags: DeployFlags): void => {
 	}
 
 	if (flags.enableTwitter) {
-		runSync('firebase', ['deploy']);
+		runSync(FIREBASE_BIN, ['deploy']);
 		return;
 	}
 
 	const target = 'hosting,storage,firestore,functions:' + baseFunctions.join(',functions:');
-	runSync('firebase', ['deploy', '--only', target]);
+	runSync(FIREBASE_BIN, ['deploy', '--only', target]);
 };

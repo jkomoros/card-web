@@ -15,7 +15,7 @@
     "copy-shared": "mkdir -p lib/shared && cp -R ../shared/dist/* lib/shared/"
   },
   "engines": {
-    "node": "20"
+    "node": "24"
   },
   "main": "lib/functions/src/index.js",
   "dependencies": {

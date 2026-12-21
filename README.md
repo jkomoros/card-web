@@ -15,7 +15,7 @@ Download this repository and cd into it.
 
 Run `npm install` to install all of the dependencies.
 
-Run `npm install -g firebase-tools` (you can skip this if you already have it installed)
+`firebase-tools` is a pinned devDependency, so `npm install` installs it; the repo's scripts use that copy. Run it yourself as `npx firebase ...` rather than through a global `firebase`, which may be an older version that misreports deploy errors. The emulators it runs need Java 21 or newer.
 
 Also run `npm install` in the `functions/` directory.
 

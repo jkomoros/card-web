@@ -267,7 +267,13 @@ sections, 52 tags).**
   run through a current CLI (`npx -y firebase-tools@latest deploy
   --project … --only …`), which deployed hosting, storage, rules,
   indexes and all eleven functions cleanly. Hosting-only and `--only
-  firestore:rules` work with either CLI. A hosting-only
+  firestore:rules` work with either CLI. (Superseded by #713: the
+  "being set up" message was that old CLI hiding the real error, a
+  decommissioned functions runtime. firebase-tools is now a pinned
+  devDependency that the deploy scripts call directly, so `npm run
+  deploy:dev` / `npm run release` need no `@latest` detour, and
+  `firebase-tools@latest` (16.x) no longer runs on the repo's Node 20 at
+  all.) A hosting-only
   deploy without the cli's `writeDeployStamp` leaves no
   `deploy-stamp.json`, which the host then rewrites to index.html.
 - Anonymous probe of the deployed build: cold 6.2 s / warm 5.6 s to live

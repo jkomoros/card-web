@@ -24,6 +24,35 @@ const DEADLINES = [
 	//a Phase 6 deadline. The harness stays for whatever earns a deadline next.
 ];
 
+//The Cloud Functions Node runtime is a deadline nobody wrote down: Node 20 was
+//decommissioned on 2026-10-30 and nothing in the repo noticed until every
+//functions deploy, DEV and PROD, failed (#713). So the runtime the functions
+//declare is checked here too, against Google's schedule (copied from
+//firebase-tools' lib/deploy/functions/runtimes/supported/types.js; see
+//https://cloud.google.com/functions/docs/runtime-support). Deploys are refused
+//from the runtime's DEPRECATION date, six months before decommission, when it
+//still deploys and the upgrade is routine rather than an outage. A runtime
+//missing from this table refuses too: bumping engines.node means adding its
+//row, from the same schedule, in the same commit.
+const FUNCTIONS_RUNTIME_DEPRECATION = {
+	'20': '2026-04-30',
+	'22': '2027-04-30',
+	'24': '2028-04-30',
+};
+
+const functionsRuntime = String(require('../functions/package.json').engines.node);
+const runtimeDeprecation = FUNCTIONS_RUNTIME_DEPRECATION[functionsRuntime];
+if (!runtimeDeprecation) {
+	console.error(`\n[deadline] functions/package.json engines.node is "${functionsRuntime}", which has no deprecation date in tools/check-deadlines.cjs.`);
+	console.error(`           Add it from https://cloud.google.com/functions/docs/runtime-support.\n`);
+	process.exit(1);
+}
+DEADLINES.push({
+	date: runtimeDeprecation,
+	what: `Cloud Functions runtime Node.js ${functionsRuntime} is deprecated from ${runtimeDeprecation} and decommissioned about six months later, after which no functions deploy works (#713).`,
+	then: 'Bump functions/package.json engines.node to a newer GA runtime, deploy all functions to DEV and exercise them, and add its row to FUNCTIONS_RUNTIME_DEPRECATION.',
+});
+
 const WARN_WINDOW_DAYS = 21;
 
 let blocked = false;

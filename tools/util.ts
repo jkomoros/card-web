@@ -5,7 +5,36 @@ import {
 } from './types.js';
 
 import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
 import { exec, spawnSync, spawn } from 'child_process';
+
+//The firebase CLI every tool here runs: the version pinned in package.json's
+//devDependencies, never whatever `firebase` is first on the PATH. On the
+//owner's machine that was a 12.9.1 global under an old nvm Node, which answered
+//a deploy of a decommissioned functions runtime (#713) with the misleading
+//"Your project is being set up. Please wait a minute" instead of the real
+//"Runtime Node.js 20 was decommissioned" error, so no functions deploy worked
+//and nothing said why. An absolute path rather than relying on npm/npx putting
+//node_modules/.bin on the PATH, so `npx tsx tools/cli.ts ...` run by hand gets
+//the same binary as `npm run release`.
+//Found through module resolution (which walks up from this file) rather than a
+//fixed '..', because tsc also emits this module as lib/tools/util.js, where
+//'..' is lib/.
+const resolveFirebaseBin = () : string => {
+	try {
+		const pkg = createRequire(import.meta.url).resolve('firebase-tools/package.json');
+		return path.join(path.dirname(pkg), '..', '.bin', 'firebase');
+	} catch (_err) {
+		return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', '.bin', 'firebase');
+	}
+};
+export const FIREBASE_BIN = resolveFirebaseBin();
+
+const assertFirebaseBin = () : void => {
+	if (!fs.existsSync(FIREBASE_BIN)) throw new Error(`The pinned firebase-tools is not installed at ${FIREBASE_BIN}. Run \`npm ci\` first.`);
+};
 
 //Overridable so CI can generate from the checked-in config.SAMPLE.json. The
 //real config.SECRET.json is gitignored, and ~14 modules import the file this
@@ -46,7 +75,8 @@ const runCommand = async (command : string) : Promise<string> => {
 export const selectedProjectID = async () : Promise<string> => {
 	//Oddly enough firebase use I guess does something special for stderr and
 	//stdout, because this just returns the direct project ID.
-	const result = await runCommand('firebase use');
+	assertFirebaseBin();
+	const result = await runCommand(`"${FIREBASE_BIN}" use`);
 	return result;
 };
 
@@ -129,6 +159,7 @@ const getProjectConfig = () : Config => {
 };
 
 export const runSync = (cmd: string, args: string[]): void => {
+	if (cmd === FIREBASE_BIN) assertFirebaseBin();
 	console.log('Running ' + cmd + ' ' + args.join(' '));
 	const result = spawnSync(cmd, args, { stdio: 'inherit' });
 	if (result.error) throw result.error;

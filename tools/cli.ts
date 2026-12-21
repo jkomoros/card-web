@@ -10,6 +10,7 @@ import {
 	verifyPermissionsLegal,
 	runSync,
 	runBackground,
+	FIREBASE_BIN,
 } from './util.js';
 
 import { deployFirebase } from './deploy-firebase.js';
@@ -129,11 +130,11 @@ const mountDryRun = (): void => {
 };
 
 const firebaseEnsureProd = (): void => {
-	runCommand('firebase', ['use', FIREBASE_PROD_PROJECT]);
+	runCommand(FIREBASE_BIN, ['use', FIREBASE_PROD_PROJECT]);
 };
 
 const firebaseEnsureDev = (): void => {
-	runCommand('firebase', ['use', FIREBASE_DEV_PROJECT]);
+	runCommand(FIREBASE_BIN, ['use', FIREBASE_DEV_PROJECT]);
 };
 
 const gcloudEnsureProd = (): void => {
@@ -297,7 +298,7 @@ const firebaseDeleteFirestoreIfSafe = async (): Promise<void> => {
 			process.exit(1);
 		}
 	}
-	runCommand('firebase', ['firestore:delete', '--all-collections', '--force']);
+	runCommand(FIREBASE_BIN, ['firestore:delete', '--all-collections', '--force']);
 };
 
 const warnMaintenance = (): void => {
@@ -395,7 +396,7 @@ const writeDeployStamp = (): void => {
 const setUpDeploy = (): void => {
 	setUpCors();
 	firebaseEnsureProd();
-	runCommand('firebase', ['deploy', '--only', 'firestore,storage']);
+	runCommand(FIREBASE_BIN, ['deploy', '--only', 'firestore,storage']);
 };
 
 const devDeploy = async (): Promise<void> => {

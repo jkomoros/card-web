@@ -4,10 +4,10 @@ This readme has information on patterns for developing.
 
 ## Running Cloud Functions locally
 
-Ensure you're using dev not prod:
+Ensure you're using dev not prod (`npx firebase` is the repo's pinned CLI; a global `firebase` may be an older one):
 
 ```
-firebase use <DEV_PROJECT_ID>
+npx firebase use <DEV_PROJECT_ID>
 ```
 
 Make sure you have admin credentials (https://firebase.google.com/docs/functions/local-shell):
@@ -22,13 +22,13 @@ export GOOGLE_APPLICATION_CREDENTIALS="/Users/<USERNAME>/.firebase-keys/KEY.json
 Download your server-side config:
 
 ```
-firebase functions:config:get > .runtimeconfig.json
+npx firebase functions:config:get > .runtimeconfig.json
 ```
 
 Run the shell:
 
 ```
-firebase functions:shell
+npx firebase functions:shell
 ```
 
 Within the shell, call the cloudfunction:

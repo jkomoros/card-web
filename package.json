@@ -203,6 +203,7 @@
     "eslint-plugin-mocha": "^6.3.0",
     "esm": "^3.2.25",
     "firebase-admin": "^13.7.0",
+    "firebase-tools": "15.40.0",
     "gulp-real-favicon": "^0.3.2",
     "jsdom": "^16.7.0",
     "mocha": "^10.0.0",
