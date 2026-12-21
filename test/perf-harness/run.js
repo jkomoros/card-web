@@ -1,12 +1,15 @@
 /*eslint-env node, es2020*/
 import {spawn} from 'child_process';
+import {randomUUID} from 'crypto';
 import fs from 'fs';
+import path from 'path';
 import {isDeepStrictEqual} from 'util';
 import {chromium} from 'playwright';
 import {initializeApp} from 'firebase-admin/app';
 import {getFirestore, FieldValue} from 'firebase-admin/firestore';
 import {waitForCorpus, waitForWorkerIdle, waitForSearchRecallReady} from './page-agent.js';
 import {runInteractions} from './interactions.js';
+import {assertPortFree, verifyServedNonce} from './port-guard.js';
 
 const args = process.argv.slice(2);
 const getArg = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
@@ -49,6 +52,15 @@ if (!process.env.FIRESTORE_EMULATOR_HOST) {
 	process.exit(1);
 }
 
+//Before anything slow (seeding takes minutes): a server already on PORT is a
+//server this run would silently measure instead of its own (#773).
+try {
+	await assertPortFree(PORT);
+} catch (err) {
+	console.error('[run] FAILED: ' + err.message);
+	process.exit(1);
+}
+
 for (const artifact of ['build/index.html', 'build/service-worker.js', 'build/lib/src/worker/corpus-worker.js']) {
 	if (!fs.existsSync(artifact)) throw new Error(`missing production artifact ${artifact}; run npm run perf:build first`);
 }
@@ -86,17 +98,30 @@ const main = async () => {
 
 	//2. Start the project-local wds. `detached` + kill(-pid) reaps the whole
 	//server process group and prevents a failed run from wedging port 8081.
+	//The nonce proves, after the server answers, that it serves THIS build/ —
+	//assertPortFree cannot see a bind that races it. pid-named so two runs in
+	//one checkout cannot satisfy each other; removed on exit.
+	const nonce = randomUUID();
+	const nonceName = `perf-harness-nonce-${process.pid}.txt`;
+	const noncePath = path.join('build', nonceName);
+	fs.writeFileSync(noncePath, nonce);
 	const wdsErr = [];
 	const wds = spawn(process.execPath, ['node_modules/@web/dev-server/dist/bin.js', '--root-dir', 'build', '--app-index', 'build/index.html', '--node-resolve', '--port', String(PORT)], {detached: true, stdio: ['ignore', 'ignore', 'pipe']});
 	wds.stderr.on('data', d => wdsErr.push(d.toString()));
 	let killed = false;
-	const cleanup = () => { if (killed) return; killed = true; try { process.kill(-wds.pid, 'SIGTERM'); } catch { /* noop */ } };
+	const cleanup = () => {
+		if (killed) return;
+		killed = true;
+		try { process.kill(-wds.pid, 'SIGTERM'); } catch { /* noop */ }
+		try { fs.unlinkSync(noncePath); } catch { /* noop */ }
+	};
 	process.on('exit', cleanup);
 	process.on('SIGINT', () => { cleanup(); process.exit(130); });
 	process.on('SIGTERM', () => { cleanup(); process.exit(143); });
 
 	try {
 		await waitForServer(URL).catch(e => { throw new Error(e.message + '\nwds stderr:\n' + wdsErr.join('')); });
+		await verifyServedNonce(URL, nonceName, nonce).catch(e => { throw new Error(e.message + '\nwds stderr:\n' + wdsErr.join('')); });
 
 		const browser = await chromium.launch();
 		const context = await browser.newContext({serviceWorkers});
