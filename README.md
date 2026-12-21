@@ -194,6 +194,45 @@ Note that the uid's for users will be different for the same Google accounts in 
 
 When you do this, you can run `npm run reset-dev` to copy over the last backup from prod into dev.
 
+### Sign-in on a custom domain
+
+If your instance is served from a custom domain on Firebase Hosting (rather
+than only `PROJECT_ID.firebaseapp.com`), Google sign-in's redirect fallback is
+fragile while `authDomain` points at `firebaseapp.com`: modern browsers
+partition the sign-in helper's storage away from your page, and a redirect
+sign-in can come back silently signed out. (The popup flow, the default, is
+not affected; the redirect flow is the fallback when a popup is blocked.)
+
+The fix, following [Firebase's redirect best practices](https://firebase.google.com/docs/auth/web/redirect-best-practices),
+is to load the sign-in helper from your own domain. Firebase Hosting already
+serves it there at `/__/auth/handler`. Do these in order, because the app uses
+the new origin for the popup flow too, and an unregistered one breaks all
+Google sign-in on that domain:
+
+1. In the Google Cloud console for your project, open APIs & Services >
+   Credentials, edit the OAuth 2.0 client named "Web client (auto created by
+   Google Service)", and add `https://YOUR-DOMAIN/__/auth/handler` to
+   Authorized redirect URIs. Save.
+2. In the Firebase console, Authentication > Settings > Authorized domains,
+   make sure `YOUR-DOMAIN` is listed.
+3. In your `config.SECRET.json`, add the host to the mode it belongs to, as a
+   bare hostname (no `https://`, port or path):
+
+```
+{
+	"prod": {
+		"same_origin_auth_hosts": ["thecompendium.cards"]
+	}
+}
+```
+
+4. `npm run generate:config`, build, and deploy.
+
+On any host not listed, the configured `authDomain` is used exactly as before.
+The `PROJECT_ID.web.app` host is cross-origin to `firebaseapp.com` too; list it
+the same way, after registering its own `/__/auth/handler`, if people use it.
+`PROJECT_ID.firebaseapp.com` needs nothing: it is the default `authDomain`.
+
 ### Emailing on messages or stars
 
 You can set up your instance so you get an email when someone stars a card or comments on it.

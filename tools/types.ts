@@ -23,6 +23,14 @@ export type ModeConfig = {
 	//may come from (the Collection Composer's Source mode). If unset, the
 	//client trusts only its own origin.
 	site_domain? : string;
+	//Hostnames serving this app from Firebase Hosting on which the client should
+	//use its OWN origin as Firebase authDomain, so the sign-in helper is
+	//same-origin and redirect sign-in survives browser storage partitioning
+	//(#790). List a host ONLY after `https://<host>/__/auth/handler` is in the
+	//OAuth client's authorized redirect URIs and <host> is in Firebase Auth's
+	//authorized domains: authDomain drives the popup flow too, so an
+	//unregistered host breaks every Google sign-in there. Bare hostnames only.
+	same_origin_auth_hosts? : string[];
 	seo : boolean;
 	google_analytics? : string;
 	disable_twitter? : boolean;

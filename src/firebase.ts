@@ -41,8 +41,14 @@ import { deepEqual } from './util.js';
 import {
 	FIREBASE_DEV_CONFIG,
 	FIREBASE_PROD_CONFIG,
+	FIREBASE_DEV_SAME_ORIGIN_AUTH_HOSTS,
+	FIREBASE_PROD_SAME_ORIGIN_AUTH_HOSTS,
 	FIREBASE_REGION,
 } from './config.GENERATED.SECRET.js';
+
+import {
+	firebaseOptionsForLocation
+} from './auth-domain.js';
 
 import {
 	FirestoreLeafValue
@@ -102,7 +108,13 @@ const PERF_EMULATOR_PROJECT_ID = 'demo-perf';
 //DEV_MODE is exported). Null (the default) means no emulator: a complete no-op.
 export const EMULATOR_TARGET = emulatorTarget;
 
-const baseConfig = DEV_MODE ? FIREBASE_DEV_CONFIG : FIREBASE_PROD_CONFIG;
+//authDomain follows the page onto the hosts config names (#790): a sign-in
+//helper on another origin loses the redirect result to storage partitioning.
+const baseConfig = firebaseOptionsForLocation(
+	DEV_MODE ? FIREBASE_DEV_CONFIG : FIREBASE_PROD_CONFIG,
+	window.location,
+	DEV_MODE ? FIREBASE_DEV_SAME_ORIGIN_AUTH_HOSTS : FIREBASE_PROD_SAME_ORIGIN_AUTH_HOSTS
+);
 const config = emulatorTarget ? {...baseConfig, projectId: PERF_EMULATOR_PROJECT_ID} : baseConfig;
 
 // Initialize Firebase

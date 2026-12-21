@@ -74,6 +74,7 @@
                 "INSIGHTS_ICON",
                 "LINK_ICON",
                 "LINK_OFF_ICON",
+                "LOCK_ICON",
                 "MENU_BOOK_ICON",
                 "MERGE_TYPE_ICON",
                 "OPEN_IN_BROWSER_ICON",
@@ -85,6 +86,7 @@
                 "PSYCHOLOGY_ICON",
                 "RECEIPT_ICON",
                 "REPEAT_ICON",
+                "REPLAY_ICON",
                 "REPLY_ICON",
                 "RULE_ICON",
                 "SAVE_ICON",
@@ -414,6 +416,12 @@
                 "region": {
                     "type": "string"
                 },
+                "same_origin_auth_hosts": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                },
                 "seo": {
                     "type": "boolean"
                 },
@@ -582,6 +590,12 @@
                 "region": {
                     "type": "string"
                 },
+                "same_origin_auth_hosts": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                },
                 "seo": {
                     "type": "boolean"
                 },
@@ -749,6 +763,12 @@
                 },
                 "region": {
                     "type": "string"
+                },
+                "same_origin_auth_hosts": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
                 },
                 "seo": {
                     "type": "boolean"

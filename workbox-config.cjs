@@ -81,13 +81,14 @@ module.exports = {
 	//to be because `request.mode === 'navigate'` covers more than address-bar
 	//navigation — IFRAME loads carry it too.
 	//
-	//  /__/    Firebase reserved. THIS ONE IS LOAD-BEARING: authDomain is
-	//          complexity-compendium.firebaseapp.com, the app is ALSO served on
-	//          that origin, and Google sign-in bootstraps through an iframe at
-	//          /__/auth/iframe. Without this entry the service worker answers
-	//          that iframe with the app shell. (thecompendium.cards is
-	//          unaffected — auth is cross-origin there — but the firebaseapp.com
-	//          and dev origins are not.)
+	//  /__/    Firebase reserved. THIS ONE IS LOAD-BEARING: on every origin
+	//          that is also the authDomain — complexity-compendium.firebaseapp.com
+	//          and the dev origins today, and any host listed in
+	//          same_origin_auth_hosts (#790, src/auth-domain.ts), which is how
+	//          thecompendium.cards becomes one — Google sign-in bootstraps
+	//          through an iframe at /__/auth/iframe and redirects through
+	//          /__/auth/handler. Without this entry the service worker answers
+	//          both with the app shell.
 	//  /seo/   Prerendered per-card shells; serving the generic one defeats them.
 	//
 	//Assets are matched by KNOWN PREFIX plus root-level dotted files — NOT by
