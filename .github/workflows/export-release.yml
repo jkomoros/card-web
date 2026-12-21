@@ -1,0 +1,73 @@
+# Builds card-web-export (tools/export) into ONE .js file that runs on plain
+# Node 20+ with no node_modules and no card-web checkout, and attaches it to a
+# GitHub Release. tools/export/install.sh downloads it from there.
+#
+# Triggered by pushing a tag named export-v* (e.g. export-v1.0.0). The tag is
+# the version: install.sh pins one, so a new release reaches nobody until
+# install.sh's pin moves (or they set CARD_WEB_EXPORT_VERSION).
+name: export-release
+
+on:
+  push:
+    tags: ['export-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The export suites import the compiled output, as every suite does, and
+      # a clean checkout cannot typecheck without a generated config (see
+      # test.yml). The bundle itself contains no config: everything
+      # deployment-specific comes from the user's connector key.
+      - name: Generate config from the checked-in sample
+        run: npm run generate:config:sample
+
+      - name: Build
+        run: npm run build:shared && npm run build:typescript
+
+      - name: Test the export core
+        run: npm run test:connector-key && npm run test:export
+
+      - name: Bundle
+        run: npm run build:export
+
+      # The point of the bundle is that it needs nothing beside it: run it
+      # from an empty directory, outside the checkout.
+      - name: Smoke-test the bundle in isolation
+        run: |
+          mkdir -p "$RUNNER_TEMP/isolated"
+          cp dist-export/card-web-export.cjs "$RUNNER_TEMP/isolated/"
+          cd "$RUNNER_TEMP/isolated"
+          node card-web-export.cjs --help
+          set +e
+          node card-web-export.cjs --collection everything --state-dir s --ndjson o.ndjson
+          code=$?
+          set -e
+          test "$code" = 2
+
+      - name: Checksum
+        run: cd dist-export && shasum -a 256 card-web-export.cjs > card-web-export.cjs.sha256
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist-export/card-web-export.cjs \
+            dist-export/card-web-export.cjs.sha256 \
+            --title "card-web-export $GITHUB_REF_NAME" \
+            --notes "Single-file card-web-export for Node 20+. Install on macOS with tools/export/install.sh; see tools/export/README.md."
