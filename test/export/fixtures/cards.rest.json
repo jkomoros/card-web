@@ -1,0 +1,56 @@
+[
+  {
+    "name": "projects/fixture/databases/(default)/documents/cards/c-basic",
+    "fields": {
+      "body": {"stringValue": "<p>Hello <card-link card=\"c-other\">other</card-link> and <em>emphasis</em>.</p>"},
+      "card_type": {"stringValue": "content"},
+      "commentary": {"stringValue": "<p>A thought.</p>"},
+      "created": {"timestampValue": "2023-01-02T03:04:05.123456Z"},
+      "updated": {"timestampValue": "2024-05-06T07:08:09.999999999Z"},
+      "updated_substantive": {"timestampValue": "2024-05-06T07:08:09.000500Z"},
+      "updated_message": {"nullValue": null},
+      "published": {"booleanValue": true},
+      "name": {"stringValue": "basic-slug"},
+      "title": {"stringValue": "Basic card"},
+      "tags": {"arrayValue": {"values": [{"stringValue": "bits-and-bobs"}, {"stringValue": "other-tag"}]}},
+      "star_count": {"integerValue": "12"},
+      "sort_order": {"doubleValue": 1.0},
+      "font_size_boost": {"mapValue": {}},
+      "references_info": {"mapValue": {"fields": {"c-other": {"mapValue": {"fields": {"link": {"stringValue": ""}}}}}}},
+      "auto_todo_overrides": {"mapValue": {"fields": {"prioritized": {"booleanValue": false}}}},
+      "permissions": {"mapValue": {"fields": {"editCard": {"arrayValue": {}}}}},
+      "images": {"arrayValue": {"values": [{"mapValue": {"fields": {"src": {"stringValue": "https://example.com/a/pic.png"}, "uploadPath": {"stringValue": "uploads/u1/pic.png"}, "alt": {"stringValue": "A picture"}, "width": {"integerValue": "640"}, "emSize": {"doubleValue": 15.5}}}}]}}
+    },
+    "createTime": "2023-01-02T03:04:05.123456Z",
+    "updateTime": "2024-05-06T07:08:09.999999999Z"
+  },
+  {
+    "name": "projects/fixture/databases/(default)/documents/cards/c-edge",
+    "fields": {
+      "body": {"stringValue": ""},
+      "card_type": {"stringValue": "working-notes"},
+      "created": {"timestampValue": "2020-02-29T23:59:59.999500Z"},
+      "updated": {"timestampValue": "2021-01-01T00:00:00Z"},
+      "published": {"booleanValue": false},
+      "title": {"stringValue": "Edge 🎉 ünïcode"},
+      "tags": {"arrayValue": {}},
+      "nested_time": {"mapValue": {"fields": {"when": {"timestampValue": "2022-03-04T05:06:07.000000001Z"}}}},
+      "big": {"integerValue": "9007199254740993"},
+      "neg": {"integerValue": "-42"},
+      "ratio": {"doubleValue": 0.1},
+      "not_a_number": {"doubleValue": "NaN"},
+      "inf": {"doubleValue": "Infinity"},
+      "flag": {"booleanValue": false},
+      "blob": {"bytesValue": "AAEC/w=="},
+      "where": {"geoPointValue": {"latitude": 37.5, "longitude": -122.25}},
+      "list_of_maps": {"arrayValue": {"values": [{"mapValue": {}}, {"nullValue": null}, {"integerValue": "0"}]}}
+    }
+  },
+  {
+    "name": "projects/fixture/databases/(default)/documents/cards/c-minimal",
+    "fields": {
+      "card_type": {"stringValue": "content"},
+      "published": {"booleanValue": true}
+    }
+  }
+]
