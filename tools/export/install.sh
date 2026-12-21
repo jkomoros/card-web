@@ -29,6 +29,10 @@ LOG_FILE="${CARD_WEB_EXPORT_LOG:-$HOME/Library/Logs/card-web-export.log}"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DEFAULT_OUTPUT="$HOME/Documents/card-web-notes"
 MIN_NODE_MAJOR=20
+# Markdown carries none of the fields that change without bumping `updated`
+# (star/thread counts and the like), so the periodic full re-read is only a
+# backstop here: monthly, not the CLI's weekly default.
+FULL_REFRESH_DAYS=30
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'card-web-export install: %s\n' "$*" >&2; exit 1; }
@@ -157,7 +161,7 @@ mkdir -p "$(dirname "$LOG_FILE")"
 say ""
 say "Exporting your cards now (the very first export reads everything, so it can take a minute)..."
 set +e
-"$NODE_BIN" "$JS" --key-file "$KEY_FILE" --collection "$COLLECTION" --state-dir "$APP_DIR/state" --markdown "$OUTPUT" 2>&1 | tee -a "$LOG_FILE"
+"$NODE_BIN" "$JS" --key-file "$KEY_FILE" --collection "$COLLECTION" --state-dir "$APP_DIR/state" --markdown "$OUTPUT" --full-refresh-days "$FULL_REFRESH_DAYS" 2>&1 | tee -a "$LOG_FILE"
 STATUS="${PIPESTATUS[0]}"
 set -e
 if [ "$STATUS" = "3" ]; then
@@ -190,6 +194,8 @@ cat > "$PLIST" <<EOF
 		<string>$(xml_escape "$APP_DIR/state")</string>
 		<string>--markdown</string>
 		<string>$(xml_escape "$OUTPUT")</string>
+		<string>--full-refresh-days</string>
+		<string>$FULL_REFRESH_DAYS</string>
 	</array>
 	<key>StartInterval</key>
 	<integer>3600</integer>

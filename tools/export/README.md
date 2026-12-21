@@ -4,8 +4,10 @@ Keeps a folder on your Mac filled with your card-web cards, one markdown note
 per card, updated every hour. Point Weaver at that folder and your cards show
 up there.
 
-It only ever *reads*. It can see exactly the cards your own card-web account
-can see, and nothing else.
+It only ever *reads*, and only cards your own card-web account is allowed to
+see. (One gap: if you may see unpublished cards only because you wrote or
+co-edit them, rather than by a permission, those unpublished cards are not
+exported yet.)
 
 These steps are written so that you can follow them yourself, or hand them to
 an AI agent working on your Mac. Every command and the output it should print
@@ -121,8 +123,8 @@ one-line reason, if anything is wrong.
    ```
 
    After the first run, a normal hourly run says `delta` and reads only a
-   handful of documents. Once a week it says `full (periodic full refresh)` and
-   reads everything again. That's expected.
+   handful of documents. Once a month it says `full (periodic full refresh)`
+   and reads everything again. That's expected.
 
 To run an export right now instead of waiting for the hour:
 
@@ -223,8 +225,9 @@ pick it up only when `VERSION` in `install.sh` names that tag (or someone sets
   - Every run, a `count()` gate compares the server's count to the cache, and
     a full re-read happens only when the two disagree. That's also how a
     published-only reader notices an unpublish.
-  - A full re-read also happens weekly, to refresh counters that don't bump
-    `updated`.
+  - A full re-read also happens periodically, to refresh counters that don't
+    bump `updated`: weekly by default (`--full-refresh-days`), monthly under
+    install.sh, since markdown carries none of those fields.
   - A steady-state run costs a few document reads plus about one billed read
     per thousand cards counted.
 - CLI:

@@ -177,6 +177,11 @@ export const refreshTokenToUse = (stored: StoredCredentials | null, key: Connect
 	return key.refreshToken;
 };
 
+//A lock older than this is stale whatever its PID says: every request has a
+//timeout, so no live run gets near it, and a PID can be reused by an
+//unrelated process after a run was killed.
+const STALE_LOCK_MS = 3 * 60 * 60 * 1000;
+
 const acquireLock = (stateDir: string): () => void => {
 	const lockPath = path.join(stateDir, LOCK_FILE);
 	for (let attempt = 0; attempt < 2; attempt++) {
@@ -184,14 +189,35 @@ const acquireLock = (stateDir: string): () => void => {
 			const fd = fs.openSync(lockPath, 'wx', 0o600);
 			fs.writeSync(fd, String(process.pid));
 			fs.closeSync(fd);
-			return () => {
+			const release = () => {
 				try { fs.unlinkSync(lockPath); } catch { /* already gone */ }
+			};
+			//launchd sends SIGTERM at logout/shutdown, and Node skips `finally`
+			//on a signal: release the lock on the way out.
+			const onSignal = (signal: NodeJS.Signals) => {
+				release();
+				process.exit(signal === 'SIGINT' ? 130 : 143);
+			};
+			process.once('SIGTERM', onSignal);
+			process.once('SIGINT', onSignal);
+			return () => {
+				process.removeListener('SIGTERM', onSignal);
+				process.removeListener('SIGINT', onSignal);
+				release();
 			};
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-			const pid = Number(fs.readFileSync(lockPath, 'utf-8'));
+			let pid = 0;
+			let ageMs = 0;
+			try {
+				pid = Number(fs.readFileSync(lockPath, 'utf-8'));
+				ageMs = Date.now() - fs.statSync(lockPath).mtimeMs;
+			} catch {
+				//Vanished between open and read: just retry.
+				continue;
+			}
 			let alive = false;
-			if (pid > 0) {
+			if (pid > 0 && ageMs < STALE_LOCK_MS) {
 				try {
 					process.kill(pid, 0);
 					alive = true;
@@ -365,7 +391,13 @@ export const run = async (argv: string[], environment: RunEnvironment): Promise<
 			const written = writeMarkdownDir(args.markdown, cards, tagIndex as TagIndex);
 			markdownSummary = ` markdown: ${written.written} written, ${written.unchanged} unchanged, ${written.deleted} deleted.`;
 		}
-		writeFileAtomic(cachePath, JSON.stringify(result.cache), 0o600);
+		//A quiet delta changes nothing worth persisting: keeping the older
+		//watermark only widens the next delta's bound, which still returns
+		//only cards that really changed. Skipping the write saves rewriting a
+		//cache that can be hundreds of MB, every hour.
+		const quiet = result.mode === 'delta' && result.changed === 0 && result.removed === 0
+			&& previous !== null && JSON.stringify(previous.tagIDs) === JSON.stringify(result.cache.tagIDs);
+		if (!quiet) writeFileAtomic(cachePath, JSON.stringify(result.cache), 0o600);
 
 		const stats = reader.stats;
 		log(`${now().toISOString()} card-web-export: ${cards.length} cards (${scope === 'all' ? 'published and unpublished' : 'published only'}); ${result.mode}${result.fullReason ? ` (${result.fullReason})` : ''}; ${result.changed} changed, ${result.removed} removed; reads: ${stats.documentReads} documents in ${stats.queries} queries, ${stats.aggregations} counts (~${stats.aggregationBilledReads} billed).${markdownSummary}`);

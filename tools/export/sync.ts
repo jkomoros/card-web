@@ -236,6 +236,10 @@ const fullRead = async (reader: FirestoreReader, options: SyncOptions, reason: s
 	};
 };
 
+//The collection as the server-side query expresses it: every tag filter
+//after the first is applied client-side at output.
+export const serverSideCollection = (parsed: ParsedCollection): ParsedCollection => ({ ...parsed, tagFilters: parsed.tagFilters.slice(0, 1) });
+
 //Why the cache cannot seed a delta, or '' if it can.
 export const cacheUnusableReason = (cache: SyncCache | null, options: SyncOptions): string => {
 	if (!cache) return 'no local cache';
@@ -279,7 +283,10 @@ export const syncCollection = async (reader: FirestoreReader, previous: SyncCach
 	for (const doc of documents) {
 		const id = documentID(doc);
 		const card = decodeDocument<Card>(doc);
-		if (cardMatchesCollection(card, options.parsed, options.tagIndex)) {
+		//Membership in the SERVER-side query (first tag only): the cache holds
+		//that set, and the count gate counts it. The additional tags are
+		//applied at output (cardsForOutput).
+		if (cardMatchesCollection(card, serverSideCollection(options.parsed), options.tagIndex)) {
 			//The overlap re-reads recent cards; count only real changes.
 			if (!cards[id] || JSON.stringify(cards[id].fields) !== JSON.stringify(doc.fields)) changed++;
 			cards[id] = doc;

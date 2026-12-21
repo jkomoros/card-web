@@ -401,6 +401,33 @@ describe('export: delta sync', () => {
 		assert.strictEqual(watermark.nanoseconds, bound.nanoseconds);
 	});
 
+	it('a multi-tag collection stays a delta when a first-tag-only card changes', async () => {
+		const fake = new FakeFirestore();
+		seed(fake);
+		const both = { publishedFilter: null, typeFilter: null, tagFilters: ['bits-and-bobs', 'other'] };
+		const first = await syncCollection(fake, null, syncOptions('all', both));
+		assert.deepStrictEqual(ids(first.cache, both), ['d']);
+		fake.writeCard('a', { title: 'A2' });
+		fake.writeCard('e', { title: 'E', published: true, card_type: 'content', tags: ['bits-and-bobs'] });
+		const second = await syncCollection(fake, first.cache, syncOptions('all', both));
+		assert.strictEqual(second.mode, 'delta', second.fullReason);
+		assert.deepStrictEqual(ids(second.cache, both), ['d']);
+		fake.writeCard('e', { tags: ['bits-and-bobs', 'other'] });
+		const third = await syncCollection(fake, second.cache, syncOptions('all', both));
+		assert.strictEqual(third.mode, 'delta', third.fullReason);
+		assert.deepStrictEqual(ids(third.cache, both), ['d', 'e']);
+	});
+
+	it('a delta advances the watermark to its read time, not to max(updated)', async () => {
+		const fake = new FakeFirestore();
+		seed(fake);
+		const first = await syncCollection(fake, null, syncOptions('all', BITS));
+		fake.writeCard('a', { title: 'A2' });
+		fake.clockSeconds += 7200;
+		const second = await syncCollection(fake, first.cache, syncOptions('all', BITS));
+		assert.strictEqual(second.cache.cardsWatermark, fake.now().toRFC3339());
+	});
+
 	it('drops a card that left the collection (tag removed) without a full read', async () => {
 		const fake = new FakeFirestore();
 		seed(fake);
@@ -785,6 +812,24 @@ describe('export: CLI', () => {
 		fs.rmSync(stateDir, { recursive: true, force: true });
 	});
 
+	it('reclaims a lock left by a killed run, even when its PID now belongs to a live process', async () => {
+		const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwe-lock-'));
+		const lockPath = path.join(stateDir, 'lock');
+		const args = ['--collection', 'everything', '--state-dir', stateDir, '--ndjson', path.join(stateDir, 'o')];
+		const dead = async () => jsonResponse(400, { error: { message: 'TOKEN_EXPIRED' } });
+		//A fresh lock held by a live process (this one) is respected.
+		fs.writeFileSync(lockPath, String(process.pid));
+		const logs = [];
+		assert.strictEqual(await withFetch(dead, () => run(args, { env: { CARD_WEB_KEY: KEY }, log: m => logs.push(m), retryPolicy: FAST })), 1);
+		assert.match(logs[0], /Another card-web-export/);
+		//The same lock, hours old, is stale (the PID was reused).
+		const old = new Date(Date.now() - 4 * 60 * 60 * 1000);
+		fs.utimesSync(lockPath, old, old);
+		assert.strictEqual(await withFetch(dead, () => run(args, { env: { CARD_WEB_KEY: KEY }, log: () => {}, retryPolicy: FAST })), 3);
+		assert.ok(!fs.existsSync(lockPath));
+		fs.rmSync(stateDir, { recursive: true, force: true });
+	});
+
 	it('runs end to end against a fake Firestore: full, then delta, persisting a rotated token privately', async () => {
 		const fake = new FakeFirestore({ scope: 'published' });
 		seed(fake);
@@ -838,12 +883,21 @@ describe('export: CLI', () => {
 		assert.strictEqual(fs.statSync(path.join(stateDir, 'credentials.json')).mode & 0o777, 0o600);
 		assert.strictEqual(fs.statSync(path.join(stateDir, 'cache.json')).mode & 0o777, 0o600);
 
+		//A run with nothing to change leaves the (possibly huge) cache alone.
+		const cachePath = path.join(stateDir, 'cache.json');
+		const stamp = new Date('2000-01-01T00:00:00Z');
+		fs.utimesSync(cachePath, stamp, stamp);
+		fake.clockSeconds += 3600;
+		assert.strictEqual(await withFetch(fakeFetch, () => run(args, { env: { CARD_WEB_KEY: KEY }, log: m => logs.push(m), retryPolicy: FAST })), 0);
+		assert.match(logs.at(-1), /delta; 0 changed, 0 removed/);
+		assert.strictEqual(fs.statSync(cachePath).mtimeMs, stamp.getTime(), 'quiet run did not rewrite the cache');
+
 		fake.writeCard('d', { title: 'D2' });
 		const code2 = await withFetch(fakeFetch, () => run(args, { env: { CARD_WEB_KEY: KEY }, log: m => logs.push(m), retryPolicy: FAST }));
 		assert.strictEqual(code2, 0, logs.join('\n'));
 		assert.match(logs.at(-1), /2 cards \(published only\); delta; 1 changed, 0 removed/);
 		assert.ok(fs.readFileSync(path.join(md, 'cards', 'd.md'), 'utf-8').includes('# D2'));
-		assert.strictEqual(JSON.parse(fs.readFileSync(path.join(stateDir, 'credentials.json'), 'utf-8')).refreshToken, 'R2', 'the rotated token was used and re-rotated');
+		assert.strictEqual(JSON.parse(fs.readFileSync(path.join(stateDir, 'credentials.json'), 'utf-8')).refreshToken, 'R3', 'each run used the last rotated token and stored the next');
 		fs.rmSync(root, { recursive: true, force: true });
 	});
 });
