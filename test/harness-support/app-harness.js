@@ -110,6 +110,15 @@ const encodeValue = (value, firestore) => {
 	return value;
 };
 
+//A test may run something in the window between an executor's preflight
+//reads and its commit — the only deterministic way to stage a race (another
+//attempt landing, a concurrent delete). Called with the capture record of the
+//batch about to commit (its planned operations so far); writes it makes
+//should go straight through the SDK, not MultiBatch, so they are not
+//themselves captured. Set to null when done.
+let beforeCommitHook = null;
+export const setBeforeCommitHook = (hook) => { beforeCommitHook = hook; };
+
 const installBatchCapture = async (db, firestore, uid) => {
 	const {installMultiBatchCaptureForTesting} = await import('../../lib/src/multi_batch.js');
 	const fs = await import('fs');
@@ -132,6 +141,7 @@ const installBatchCapture = async (db, firestore, uid) => {
 			record.operations.push({type: op.type, path: op.path, data: op.data === undefined ? undefined : encodeValue(op.data, firestore), options: op.options});
 		},
 		beforeCommit: async (batch, groupIDs) => {
+			if (beforeCommitHook) await beforeCommitHook(pending.get(batch));
 			const record = pending.get(batch);
 			if (!record) return;
 			record.groupIDs = groupIDs ? [...groupIDs] : [];

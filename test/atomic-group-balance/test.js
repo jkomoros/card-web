@@ -111,8 +111,14 @@ describe('atomic group balance', () => {
 		//actually closes. This pin stays as the cheap always-on guard, and
 		//because the hole it closes was demonstrated, not theorised.
 		const text = fs.readFileSync(path.join(process.cwd(), 'src', 'actions', 'data.ts'), 'utf8');
-		const at = text.indexOf(`registerAuxWriteExecutor('card-create'`);
-		assert.ok(at > 0, 'the card-create executor must exist');
+		const registered = text.indexOf(`registerAuxWriteExecutor('card-create'`);
+		assert.ok(registered > 0, 'the card-create executor must exist');
+		//The body is a named function (#775: it re-runs itself once, as a
+		//replay, after a refused commit), and the registration delegates to it.
+		assert.match(text.slice(registered, text.indexOf('\n', registered)), /cardCreateExecutor\(intent, isReplay\)/,
+			'the card-create registration must delegate to cardCreateExecutor');
+		const at = text.indexOf('const cardCreateExecutor = async');
+		assert.ok(at > 0, 'cardCreateExecutor must exist');
 		const body = blockFrom(text, at);
 		assert.ok(body, 'could not read the executor body');
 		assert.match(body.body, /\.beginAtomicGroup\(/,

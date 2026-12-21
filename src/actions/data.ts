@@ -33,6 +33,7 @@ import {
 } from '../firebase.js';
 
 import {
+	AuxWriteIntent,
 	AuxWriteOutcome,
 	makeAuxWriteIntent,
 	onAuxWriteDiscarded,
@@ -187,6 +188,8 @@ import {
 	TAG_UPDATES_COLLECTION,
 	TOMBSTONES_COLLECTION,
 	TWEETS_COLLECTION,
+	USERS_COLLECTION,
+	CARD_CREATION_RECEIPTS_COLLECTION,
 } from '../../shared/collection-constants.js';
 
 import {
@@ -3053,7 +3056,43 @@ const cardCreateCommitted = async (cardRef : DocumentReference, label : string) 
 	}
 };
 
-registerAuxWriteExecutor('card-create', async (intent, isReplay) => {
+//--- Creation receipts (#775) ---------------------------------------------
+//"The card is absent" has TWO meanings on replay: the original batch never
+//landed (create it), or it landed and the card was DELETED since (do
+//nothing — re-creating resurrects a card someone deliberately removed). The
+//card document cannot tell them apart, and neither can the tombstone for
+//everyone: create-only users may not read tombstones, and comparing the
+//intent's client clock to the tombstone's server time is skew-ambiguous.
+//
+//So every creation writes a receipt keyed by its INTENT, in the same batch
+//as the card: users/{uid}/card_creations/{intentID}. The owner can always
+//read it (create-only users included), and the Rules make it create-only
+//and valid only in the write that creates the card. That gives two layers:
+//  - the replay preflight reads it; present + card absent = created then
+//    deleted, so the replay is a silent no-op;
+//  - the SERVER refuses a second receipt for the same intent, so a replay
+//    racing the original attempt and a later delete (preflight saw nothing,
+//    commit lands after both) is denied atomically rather than resurrecting.
+//A deliberate new creation of the same card ID is a new intent with a new
+//receipt id, so it is still admitted — the policy is "a stale replay cannot
+//undo a later delete", not "a deleted ID is burned".
+//
+//Intents persisted before receipts existed replay with no receipt to find
+//and keep the old behavior (create when absent); that window closes as the
+//queue drains.
+const cardCreationReceiptRef = (intent : AuxWriteIntent) =>
+	doc(db, USERS_COLLECTION, intent.uid, CARD_CREATION_RECEIPTS_COLLECTION, intent.id);
+
+const cardCreationReceiptExists = async (intent : AuxWriteIntent, label : string) : Promise<boolean> => {
+	try {
+		return (await getDocFromServer(cardCreationReceiptRef(intent))).exists();
+	} catch (err) {
+		//As cardCreateCommitted: an unanswered question is not a "no".
+		throw new Error(`${label} receipt preflight could not be answered; retaining intent: ${String(err)}`);
+	}
+};
+
+const cardCreateExecutor = async (intent : AuxWriteIntent, isReplay : boolean, afterRefusedCommit = false) : Promise<void> => {
 	const payload = intent.payload;
 	if (!payload || payload.kind !== 'card-create') throw new Error('card-create intent without its plan');
 	const startingState = store.getState() as State;
@@ -3076,6 +3115,16 @@ registerAuxWriteExecutor('card-create', async (intent, isReplay) => {
 	//hold; a transactional precondition below protects against concurrent
 	//removal. Never re-set an existing card and revert edits made since creation.
 	const existingCard = isReplay ? await cardCreateCommitted(cardDocRef, 'card-create') : null;
+	if (isReplay && !existingCard && await cardCreationReceiptExists(intent, 'card-create')) {
+		//This intent's creation landed and the card has been deleted since:
+		//the deletion is the later act, so it stands. Silent, like a replayed
+		//delete that finds the card already gone — nothing the user asked for
+		//was lost. Release anything waiting on the creation, and withdraw a
+		//still-echoed phantom (it re-checks the server before removing).
+		settlePendingCardCreate(intent.cardID);
+		await store.dispatch(withdrawDiscardedCreation(intent.cardID));
+		return;
+	}
 	//A replay can follow a successful creation and later user edits. Repair
 	//only memberships the current card still wants: replaying the original
 	//tag, section or reference plan resurrects memberships the user removed.
@@ -3128,7 +3177,18 @@ registerAuxWriteExecutor('card-create', async (intent, isReplay) => {
 	//intent of a group hammered a single doc past Firestore's sustained
 	//per-document write ceiling.
 	if (author && !payload.skipAuthor) ensureAuthor(batch, author);
-	if (!existingCard) batch.set(cardDocRef, card);
+	if (!existingCard) {
+		batch.set(cardDocRef, card);
+		//IMMEDIATELY after the card set, so that even an oversized group that
+		//MultiBatch splits keeps the pair in one underlying batch (a group
+		//fills its batches in order). The Rules refuse a receipt whose batch
+		//does not create the card, so it can never claim a creation that did
+		//not land.
+		batch.set(cardCreationReceiptRef(intent), {
+			card: intent.cardID,
+			created: serverTimestamp(),
+		});
+	}
 	//Recompute transforms from the card's desired references, including later
 	//edits when replaying an already-created card.
 	const inboundUpdates = payload.deriveInboundLinks ? inboundLinksUpdates(intent.cardID, null, card) : {};
@@ -3169,7 +3229,26 @@ registerAuxWriteExecutor('card-create', async (intent, isReplay) => {
 	//saved and would appear when the connection recovered.
 	batch.endAtomicGroup();
 	if (!scopeStillCurrent()) throw new Error('Card creation paused after account permissions changed.');
-	await batch.commit();
+	try {
+		await batch.commit();
+	} catch (err) {
+		//A failed commit that tried to create may have lost to THIS intent's
+		//own creation landing concurrently (the Rules refuse a second receipt;
+		//a split group's card half may have landed). If the receipt is there,
+		//answer from the server's state as a replay would — repair, or stand
+		//aside for a later delete — instead of reporting a creation that did
+		//happen as failed. Once only; anything unanswerable keeps the original
+		//error and its classification.
+		if (existingCard || afterRefusedCommit) throw err;
+		let landed = false;
+		try {
+			landed = (await getDocFromServer(cardCreationReceiptRef(intent))).exists();
+		} catch {
+			throw err;
+		}
+		if (!landed) throw err;
+		return cardCreateExecutor(intent, true, true);
+	}
 	//The server holds the card now: release any save waiting on it BEFORE the
 	//reread below, which itself waits on pending creations.
 	settlePendingCardCreate(intent.cardID);
@@ -3208,7 +3287,9 @@ registerAuxWriteExecutor('card-create', async (intent, isReplay) => {
 	//would ask about), and the record must not wait for a readiness edge
 	//that may already have passed.
 	if (resumePausedEdit && scopeStillCurrent()) void store.dispatch(resumePendingDurableMultiEdit(true));
-});
+};
+
+registerAuxWriteExecutor('card-create', (intent, isReplay) => cardCreateExecutor(intent, isReplay));
 
 export const createCard = (opts : CreateCardOpts) : ThunkSomeAction => async (dispatch, getState) => {
 

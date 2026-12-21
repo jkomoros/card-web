@@ -344,6 +344,32 @@ service cloud.firestore {
 	  match /multi_edit_chunks/{chunk} {
 		allow read, write: if request.auth.uid == user;
 	  }
+
+      //Card-creation receipts (#775): one per committed card-create INTENT,
+      //written in the batch that creates the card. A replay of an old intent
+      //reads it to tell "never created" from "created, then deleted"; the
+      //owner can always read their own, so this works for create-only users,
+      //who may not read tombstones. CREATE-ONLY is the server-side half: a
+      //replay racing the original attempt and a later delete writes the same
+      //receipt id, is evaluated as an update, and is refused, so the stale
+      //batch cannot re-create the card. A new creation of the same card ID is
+      //a new intent and a new receipt, and is admitted. The receipt is valid
+      //only where its own batch creates the card (absent before, present
+      //after), so it never claims a creation that did not land.
+      match /card_creations/{intent} {
+        allow read: if request.auth.uid == user;
+        allow create: if request.auth.uid == user
+          && request.resource.data.keys().hasOnly(['card', 'created'])
+          && request.resource.data.card is string
+          && request.resource.data.created == request.time
+          && !exists(/databases/$(database)/documents/cards/$(request.resource.data.card))
+          && existsAfter(/databases/$(database)/documents/cards/$(request.resource.data.card));
+        //Never deletable, not even by an admin: a pruned receipt silently
+        //reopens both halves of the guard for its intent, and an intent can
+        //sit in a device's queue for months. Pruning needs a policy that
+        //outlives every queued intent first.
+        allow update, delete: if false;
+      }
     }
     
     match /cards/{card} {

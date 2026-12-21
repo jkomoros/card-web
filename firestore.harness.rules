@@ -13,7 +13,15 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /{document=**} {
-      allow read, write: if true;
+      allow read, create, delete: if true;
+      //The ONE exception, because it is a server-ordering property the
+      //executor depends on rather than an authorization check: a card-creation
+      //receipt is create-only (#775; the real rule, with its other conditions,
+      //is in firestore.TEMPLATE.rules). Without it a test of a replay racing
+      //its own original creation and a later delete cannot reproduce the
+      //refusal the product relies on. Rules OR across matches, so this has to
+      //live in the catch-all rather than in a narrower match.
+      allow update: if !string(request.path).matches('.*/users/[^/]+/card_creations/[^/]+$');
     }
   }
 }

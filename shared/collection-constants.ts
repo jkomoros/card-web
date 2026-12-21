@@ -26,3 +26,8 @@ export const CHAT_MESSAGES_COLLECTION = 'chat_messages';//Deletion tombstones fo
 //docs/corpus-sync-design.md): one doc per deleted card, written atomically
 //with the delete, pruned by admins after ~90 days.
 export const TOMBSTONES_COLLECTION = 'tombstones';
+//users/{uid}/card_creations/{intentID}: one receipt per committed card-create
+//intent, written in the same batch as the card, create-only under the Rules.
+//It is how a replay tells "never created" from "created, then deleted" (#775;
+//see the card-create executor in src/actions/data.ts).
+export const CARD_CREATION_RECEIPTS_COLLECTION = 'card_creations';

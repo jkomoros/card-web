@@ -261,7 +261,13 @@ same fixture, plus "no regression" on anything the journey measures.
 > commit instead of reading its absence as a deletion, an absent card
 > whose create intent is still queued is transient, and a discard anywhere
 > (first attempt or replay) withdraws the echo after confirming the server
-> does not hold the card. The everything set is carried forward
+> does not hold the card. A replay tells "never created" from "created,
+> then deleted" by the intent's creation receipt
+> (`users/{uid}/card_creations/{intentID}`, written in the card's batch,
+> create-only and undeletable under the Rules — #775): with a receipt and no
+> card, the replay stands aside instead of resurrecting the card, and a
+> replay racing past that read is refused by the server. A deliberate new
+> creation of a deleted id is a new intent, and is admitted. The everything set is carried forward
 > incrementally on both threads (`updateEverythingSet`; ≤256 touched ids
 > merge, more re-sort) instead of three full 40k sorts per creation. The
 > save park is a FIFO: a third save arriving while one runs and one waits

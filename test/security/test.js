@@ -1852,6 +1852,140 @@ describe('Compendium Rules', () => {
 	});
 });
 
+//A STALE CREATION REPLAY CANNOT UNDO A LATER DELETE (#775). The card-create
+//executor writes users/{uid}/card_creations/{intentID} in the batch that
+//creates the card. These replay that batch's exact shape — the card set and
+//the receipt set — through a create, a delete and a replay of the SAME
+//intent, for a create-only author and for a full editor, and check the
+//receipt's own conditions. The executor's side (preflight, standing aside
+//after a refusal) is in test/card-create-executor/stale-replay.test.js.
+describe('card-creation receipts (#775)', () => {
+	const RECEIPTS = 'card_creations';
+	const serverTime = () => firebase.firestore.FieldValue.serverTimestamp();
+	const newCard = (uid) => ({title: 'new', body: '', author: uid, updated: serverTime(), revision: 1, section: '', tags: [], references_inbound: {}});
+	//The batch the executor sends to create a card (fanout omitted: it is
+	//not what the receipt rule judges).
+	const creationBatch = (db, uid, id, intentID) => {
+		const batch = db.batch();
+		batch.set(db.collection(CARDS_COLLECTION).doc(id), newCard(uid));
+		batch.set(db.collection(USERS_COLLECTION).doc(uid).collection(RECEIPTS).doc(intentID), {card: id, created: serverTime()});
+		return batch;
+	};
+	//The batch the card-delete executor sends.
+	const deletionBatch = (db, uid, id) => {
+		const batch = db.batch();
+		batch.set(db.collection(TOMBSTONES_COLLECTION).doc(id), {deleted: serverTime(), by: uid, published: false});
+		batch.delete(db.collection(CARDS_COLLECTION).doc(id));
+		return batch;
+	};
+	const cardExists = async (id) => {
+		let exists = false;
+		await testEnv.withSecurityRulesDisabled(async (context) => {
+			exists = (await context.firestore().collection(CARDS_COLLECTION).doc(id).get()).exists;
+		});
+		return exists;
+	};
+
+	const scopes = [
+		{name: 'a create-only author', auth: genericAuth, permission: 'createCard'},
+		{name: 'a full editor', auth: jerryAuth, permission: null},
+	];
+	for (const scope of scopes) {
+		describe(`as ${scope.name}`, () => {
+			beforeEach(async () => {
+				if (scope.permission) await addPermissionForUser(scope.auth.uid, scope.permission);
+			});
+
+			it('admits the creation batch with its receipt, and lets the creator read the receipt', async () => {
+				const db = authedApp(scope.auth);
+				await assertSucceeds(creationBatch(db, scope.auth.uid, 'receipt-card', 'intent-1').commit());
+				await assertSucceeds(db.collection(USERS_COLLECTION).doc(scope.auth.uid).collection(RECEIPTS).doc('intent-1').get());
+			});
+
+			it('refuses a replay of the same intent after the card was deleted, so the card stays deleted', async () => {
+				const db = authedApp(scope.auth);
+				await assertSucceeds(creationBatch(db, scope.auth.uid, 'replayed-card', 'intent-1').commit());
+				//Deleted by its author (who may edit their own card) ...
+				await assertSucceeds(deletionBatch(db, scope.auth.uid, 'replayed-card').commit());
+				assert.equal(await cardExists('replayed-card'), false);
+				//... and then the stale replay arrives at the server.
+				await assertFails(creationBatch(db, scope.auth.uid, 'replayed-card', 'intent-1').commit());
+				assert.equal(await cardExists('replayed-card'), false, 'the refused replay must not have re-created the card');
+			});
+
+			it('refuses the stale replay after ANOTHER user deleted the card too', async () => {
+				const db = authedApp(scope.auth);
+				await assertSucceeds(creationBatch(db, scope.auth.uid, 'other-deleted', 'intent-1').commit());
+				await assertSucceeds(deletionBatch(authedApp(adminAuth), adminUid, 'other-deleted').commit());
+				await assertFails(creationBatch(db, scope.auth.uid, 'other-deleted', 'intent-1').commit());
+				assert.equal(await cardExists('other-deleted'), false);
+			});
+
+			it('admits a deliberate NEW creation (a new intent) of the deleted card id', async () => {
+				const db = authedApp(scope.auth);
+				await assertSucceeds(creationBatch(db, scope.auth.uid, 'reused-card', 'intent-1').commit());
+				await assertSucceeds(deletionBatch(db, scope.auth.uid, 'reused-card').commit());
+				await assertSucceeds(creationBatch(db, scope.auth.uid, 'reused-card', 'intent-2').commit());
+				assert.equal(await cardExists('reused-card'), true);
+			});
+
+			it('admits a replay whose original never landed (no receipt yet): recovery still works', async () => {
+				const db = authedApp(scope.auth);
+				await assertSucceeds(creationBatch(db, scope.auth.uid, 'late-card', 'intent-1').commit());
+				assert.equal(await cardExists('late-card'), true);
+			});
+		});
+	}
+
+	it('refuses a receipt whose batch does not create the card', async () => {
+		await addPermissionForUser(genericUid, 'createCard');
+		const db = authedApp(genericAuth);
+		const receipts = db.collection(USERS_COLLECTION).doc(genericUid).collection(RECEIPTS);
+		//No card at all.
+		await assertFails(receipts.doc('orphan').set({card: 'no-such-card', created: serverTime()}));
+		//A card that already existed before this write.
+		await assertFails(receipts.doc('existing').set({card: cardId, created: serverTime()}));
+	});
+
+	it('refuses a receipt in another user\'s namespace, or one they cannot read', async () => {
+		await addPermissionForUser(genericUid, 'createCard');
+		const db = authedApp(genericAuth);
+		const batch = db.batch();
+		batch.set(db.collection(CARDS_COLLECTION).doc('foreign'), newCard(genericUid));
+		batch.set(db.collection(USERS_COLLECTION).doc(sallyUid).collection(RECEIPTS).doc('i'), {card: 'foreign', created: serverTime()});
+		await assertFails(batch.commit());
+		await testEnv.withSecurityRulesDisabled(async (context) => {
+			await context.firestore().collection(USERS_COLLECTION).doc(sallyUid).collection(RECEIPTS).doc('s').set({card: 'x', created: serverTime()});
+		});
+		await assertFails(db.collection(USERS_COLLECTION).doc(sallyUid).collection(RECEIPTS).doc('s').get());
+	});
+
+	it('refuses a receipt with a client timestamp or extra fields', async () => {
+		await addPermissionForUser(genericUid, 'createCard');
+		const db = authedApp(genericAuth);
+		const attempt = (receipt) => {
+			const batch = db.batch();
+			batch.set(db.collection(CARDS_COLLECTION).doc('shape-card'), newCard(genericUid));
+			batch.set(db.collection(USERS_COLLECTION).doc(genericUid).collection(RECEIPTS).doc('i'), receipt);
+			return batch.commit();
+		};
+		await assertFails(attempt({card: 'shape-card', created: firebase.firestore.Timestamp.fromMillis(1)}));
+		await assertFails(attempt({card: 'shape-card', created: serverTime(), extra: true}));
+		await assertSucceeds(attempt({card: 'shape-card', created: serverTime()}));
+	});
+
+	it('keeps receipts immutable: no one, not even an admin, may update or delete one', async () => {
+		await addPermissionForUser(genericUid, 'createCard');
+		const db = authedApp(genericAuth);
+		await assertSucceeds(creationBatch(db, genericUid, 'immutable-card', 'intent-1').commit());
+		const own = db.collection(USERS_COLLECTION).doc(genericUid).collection(RECEIPTS).doc('intent-1');
+		await assertFails(own.update({card: 'other'}));
+		await assertFails(own.delete());
+		//A pruned receipt would let its intent's stale replay resurrect the card.
+		await assertFails(authedApp(adminAuth).collection(USERS_COLLECTION).doc(genericUid).collection(RECEIPTS).doc('intent-1').delete());
+	});
+});
+
 //THE WRITES THE CLIENT ACTUALLY SENDS, UNDER THE REAL RULES (#778). Everything
 //above writes hand-built documents. The executor suites drive the real client
 //write path (card creation, comments, the durable multi-edit loop) against an
