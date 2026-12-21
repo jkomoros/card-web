@@ -1243,6 +1243,10 @@ export type FindState = {
 	referencing: boolean,
 	//If true, sort by recent. Otherwise, sort by query match.
 	sortByRecent: boolean,
+	//If true (and the user may use AI), the query's text selects cards similar
+	//in MEANING (similar-to-query, #685) instead of cards containing its words.
+	//Resets with the dialog, like sortByRecent.
+	semanticSearch: boolean,
 	//The sticky extra filter expression (#745): ANDed onto every GENERIC
 	//search. Deliberately the ONLY find state that survives dialog
 	//open/close — the resets in FIND_DIALOG_OPEN/CLOSE are intentional for

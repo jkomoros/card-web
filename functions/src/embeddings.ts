@@ -13,8 +13,25 @@ import {
 	SimilarCardsRequestData,
 	SimilarCardsResponseData,
 	SemanticSortRequestData,
-	SemanticSortResponseData
+	SemanticSortResponseData,
+	SimilarCardsForQueryRequestData,
+	SimilarCardsForQueryResponseData
 } from '../../shared/types.js';
+
+import {
+	CARD_VISIBILITY_FIELD_MASK,
+	CardVisibilityFields,
+	QUERY_SIMILARITY_RESULT_LIMIT,
+	cardVisibleToViewer,
+	escapeQueryForCardBody,
+	permissionsViewAllUnpublished,
+	validateQuerySimilarityRequest
+} from '../../shared/query-similarity.js';
+
+import {
+	CARD_TYPE_CONFIGURATION,
+	DEFAULT_CARD_TYPE
+} from '../../shared/card_fields.js';
 
 import {
 	innerTextForHTML
@@ -29,6 +46,7 @@ import {
 	QDRANT_API_KEY,
 	QDRANT_CLUSTER_URL,
 	throwIfUserMayNotUseAI,
+	userPermissions,
 	db
 } from './common.js';
 
@@ -48,7 +66,8 @@ import {
 
 
 import {
-	FieldPath
+	FieldPath,
+	Timestamp
 } from 'firebase-admin/firestore';
 
 import {
@@ -270,12 +289,14 @@ class EmbeddingStore {
 		return EMBEDDING_TYPES[this._type].length;
 	}
 
-	async similarPoints(cardID : CardID, vector : EmbeddingVector, limit : number = DEFAULT_SIMLIAR_POINTS_LIMIT) : Promise<CardSimilarityItem[]> {
+	//cardID is the key card to leave out of its own neighbours; null for a
+	//vector that is no card's (a query, #685).
+	async similarPoints(cardID : CardID | null, vector : EmbeddingVector, limit : number = DEFAULT_SIMLIAR_POINTS_LIMIT) : Promise<CardSimilarityItem[]> {
 		const points = await this._qdrant.search(QDRANT_COLLECTION_NAME, {
 			vector,
 			limit,
 			filter: {
-				must_not: [
+				must_not: cardID === null ? [] : [
 					{
 						key: PAYLOAD_CARD_ID_KEY,
 						match: {
@@ -826,5 +847,89 @@ export const similarCards = async (request : CallableRequest<SimilarCardsRequest
 	return {
 		success: true,
 		cards:points
+	};
+};
+
+//Cards similar to a free-text query (#685). The find dialog's "similar to"
+//mode and the similar-to-query filter call this.
+//
+//WHO MAY CALL: a signed-in user with AI permission (admin or remoteAI), the
+//same gate similarCards applies when it is handed live card content — both
+//pay for an embedding call, which a stored-vector lookup does not.
+//
+//WHAT IT RETURNS: only cards the caller may read under the cards read rule.
+//similarCards does not filter (it returns ids and scores straight from
+//Qdrant, unpublished included — #796); this callable is reachable with any
+//text, so it is the one that must not be a probe for what unpublished cards
+//are about. A caller who may read every unpublished card skips the check;
+//anyone else pays one masked document read per neighbour, at most
+//QUERY_SIMILARITY_RESULT_LIMIT. A point whose card no longer exists is dropped
+//by the same read.
+export const similarCardsForQuery = async (request : CallableRequest<SimilarCardsForQueryRequestData>) : Promise<SimilarCardsForQueryResponseData> => {
+	if (!EMBEDDING_STORE) {
+		return {
+			success: false,
+			code: 'qdrant-disabled',
+			error: 'Qdrant isn\'t enabled'
+		};
+	}
+
+	const uid = request.auth?.uid;
+	try {
+		await throwIfUserMayNotUseAI(uid);
+	} catch(err) {
+		return {
+			success: false,
+			code: 'insufficient-permissions',
+			error: String(err)
+		};
+	}
+	//throwIfUserMayNotUseAI threw without one.
+	if (!uid) throw new Error('No uid');
+
+	const validation = validateQuerySimilarityRequest(request.data, Object.keys(CARD_TYPE_CONFIGURATION), DEFAULT_CARD_TYPE);
+	if (!validation.ok) {
+		return {
+			success: false,
+			code: 'invalid-argument',
+			error: validation.error
+		};
+	}
+
+	const now = Timestamp.now();
+	const fauxCard : EmbeddableCard = {
+		id: '',
+		title: '',
+		body: escapeQueryForCardBody(validation.query),
+		card_type: validation.cardType as EmbeddableCard['card_type'],
+		//The admin Timestamp lacks the shared type's toJSON; the extraction
+		//pipeline reads only toDate()/seconds (toDate above).
+		created: now as unknown as EmbeddableCard['created']
+	};
+	const content = textContentForEmbeddingForCard(fauxCard);
+	const embedding = await embeddingForContent(content);
+	const points = await EMBEDDING_STORE.similarPoints(null, embedding.vector, QUERY_SIMILARITY_RESULT_LIMIT);
+
+	const permissions = await userPermissions(uid);
+	if (permissionsViewAllUnpublished(permissions as Record<string, unknown> | null)) {
+		return {
+			success: true,
+			cards: points
+		};
+	}
+
+	const ids = points.map(([cardID]) => cardID).filter(cardID => cardID);
+	if (!ids.length) return {success: true, cards: []};
+	const refs = ids.map(cardID => db.collection(CARDS_COLLECTION).doc(cardID));
+	const snapshots = await db.getAll(...refs, {fieldMask: [...CARD_VISIBILITY_FIELD_MASK]});
+	const visible = new Set<CardID>();
+	for (const snapshot of snapshots) {
+		if (!snapshot.exists) continue;
+		if (cardVisibleToViewer(snapshot.data() as CardVisibilityFields, uid)) visible.add(snapshot.id);
+	}
+
+	return {
+		success: true,
+		cards: points.filter(([cardID]) => visible.has(cardID))
 	};
 };

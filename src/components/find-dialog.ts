@@ -30,6 +30,7 @@ import {
 	updateQuery,
 	findUpdateCardTypeFilter,
 	findUpdateSortByRecent,
+	findUpdateSemanticSearch,
 	findUpdateRenderOffset,
 	updateStickySearchFiltersEnabled
 } from '../actions/find.js';
@@ -70,6 +71,8 @@ import {
 	selectFindPermissions,
 	selectFindLinking,
 	selectFindSortByRecent,
+	selectFindSemanticSearch,
+	selectUserMaySearchByMeaning,
 	selectFindStickyFiltersEnabled,
 	selectFindStickyFiltersExpression,
 	selectFindSearchPreparing,
@@ -203,6 +206,12 @@ class FindDialog extends connect(store)(DialogElement) {
 		_sortByRecent: boolean;
 
 	@state()
+		_semanticSearch: boolean;
+
+	@state()
+		_maySearchByMeaning: boolean;
+
+	@state()
 		_stickyFiltersEnabled: boolean;
 
 	@state()
@@ -274,6 +283,7 @@ class FindDialog extends connect(store)(DialogElement) {
 						${this._legalCardTypeFilters.map(typ => html`<input type='radio' name='card-type' .disabled=${this._cardTypeFilterLocked} @change=${this._handleCardTypeChanged} .checked=${this._cardTypeFilter === typ} .title=${CARD_TYPE_CONFIGURATION[typ]?.description || 'All card types'} value='${typ}' id='card-type-${typ}'><label for='card-type-${typ}' .title=${CARD_TYPE_CONFIGURATION[typ]?.description || 'All card types'}>${typ || html`<em>Default</em>`}</label>`)}
 					` : ''}
 					<input type='checkbox' .checked=${this._sortByRecent} id='sort-by-recent' @change=${this._handleSortByRecentChanged}><label for='sort-by-recent'>Sort by Recent</label>
+					${this._maySearchByMeaning ? html`<input type='checkbox' .checked=${this._semanticSearch} id='semantic-search' @change=${this._handleSemanticSearchChanged}><label for='semantic-search' title='Find cards whose meaning is close to your text, whether or not they contain its words'>Search by Meaning</label>` : ''}
 					${!this._linking && !this._permissions && !this._referencing && !this._configuring ? html`
 					<input type='checkbox' .checked=${this._stickyFiltersEnabled} id='sticky-filters' @change=${this._handleStickyFiltersChanged}><label for='sticky-filters' title=${'Only include cards matching: ' + this._stickyFiltersExpression + '. This choice is remembered on this device.'}>Only ${this._stickyFiltersExpression.replace(/\+/g, ' or ')}</label>` : ''}
 				</div>
@@ -306,6 +316,7 @@ class FindDialog extends connect(store)(DialogElement) {
 			</div>
 		</form>
 		${this._searchPreparing ? html`<loading-placeholder class='search-preparing' noun='the search index' .value=${this._searchPreparing.built} .total=${this._searchPreparing.total}></loading-placeholder>` : ''}
+		${this._semanticResultsLoading ? html`<loading-placeholder class='search-preparing' noun='cards similar in meaning'></loading-placeholder>` : ''}
 		<!-- highlightedCardId is card-drawer's existing property, and
 		     card-thumbnail-list already paints the highlighted thumbnail and
 		     scrolls it into view. The picker did not need a new highlight
@@ -424,6 +435,22 @@ class FindDialog extends connect(store)(DialogElement) {
 		const ele = e.target;
 		if (!(ele instanceof HTMLInputElement)) throw new Error('not input ele');
 		store.dispatch(findUpdateSortByRecent(ele.checked));
+	}
+
+	_handleSemanticSearchChanged(e : Event) {
+		const ele = e.target;
+		if (!(ele instanceof HTMLInputElement)) throw new Error('not input ele');
+		store.dispatch(findUpdateSemanticSearch(ele.checked));
+	}
+
+	//The neighbours of a query are a network round trip (#685). Until they
+	//land the collection is empty and marked preview — the same flag a key
+	//card's similar cards carry while in flight — and an empty grid with no
+	//word of explanation reads as "nothing is similar".
+	get _semanticResultsLoading() : boolean {
+		if (!this._semanticSearch || !this._maySearchByMeaning || !this._query.trim()) return false;
+		if (this._searchPreparing) return false;
+		return Boolean(this._collection && this._collection.preview);
 	}
 
 	_handleStickyFiltersChanged(e : Event) {
@@ -621,6 +648,8 @@ class FindDialog extends connect(store)(DialogElement) {
 		this._cardTypeFilter = selectFindCardTypeFilter(state);
 		this._cardTypeFilterLocked = selectFindCardTypeFilterLocked(state);
 		this._sortByRecent = selectFindSortByRecent(state);
+		this._semanticSearch = selectFindSemanticSearch(state);
+		this._maySearchByMeaning = selectUserMaySearchByMeaning(state);
 		this._stickyFiltersEnabled = selectFindStickyFiltersEnabled(state);
 		this._stickyFiltersExpression = selectFindStickyFiltersExpression(state);
 		this._searchPreparing = this.open ? selectFindSearchPreparing(state) : null;

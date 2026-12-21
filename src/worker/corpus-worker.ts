@@ -192,6 +192,10 @@ import {
 } from '../similarity-request.js';
 
 import {
+	isQuerySimilarityKey
+} from '../../shared/query-similarity.js';
+
+import {
 	UNPUBLISHED_CARD_PARTITIONS,
 	UnpublishedCardPartition,
 	partitionLabel
@@ -4126,6 +4130,17 @@ setSimilarityRequestHandler((cardID, editingCard) => {
 		//identity guard already dedupes per content version, and each new
 		//version SHOULD refetch — so the cardID TTL below must not apply.
 		send({type: 'requestSimilarity', generation, cardID, forEditingCard: true});
+		return;
+	}
+	//A free-text query's key (#685) is exempt from the TTL. Its entry is
+	//dropped from the map whenever permissions change (the answer depends on
+	//who asked), and the filter must be able to ask again AT ONCE: under the
+	//TTL, a URL opened before permissions loaded was settled empty, dropped
+	//when they arrived, and then refused a re-ask for a minute while the
+	//collection sat in preview. The main thread coalesces a key already in
+	//flight and declines one it holds, so re-sends cost a message, not a call.
+	if (isQuerySimilarityKey(cardID)) {
+		send({type: 'requestSimilarity', generation, cardID});
 		return;
 	}
 	const now = Date.now();

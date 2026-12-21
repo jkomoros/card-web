@@ -16,7 +16,9 @@ import {
 } from '../config.GENERATED.SECRET.js';
 
 import {
-	selectCardSimilarity, selectRawCards
+	selectCardSimilarity,
+	selectRawCards,
+	selectUserMayUseAI
 } from '../selectors.js';
 
 import {
@@ -37,8 +39,16 @@ import {
 	MillisecondsSinceEpoch,
 	EmbeddableCard,
 	SimilarCardsRequestData,
-	SimilarCardsResponseData
+	SimilarCardsResponseData,
+	SimilarCardsForQueryRequestData,
+	SimilarCardsForQueryResponseData
 } from '../../shared/types.js';
+
+import {
+	createAskerEpoch,
+	isQuerySimilarityKey,
+	parseQuerySimilarityKey
+} from '../../shared/query-similarity.js';
 
 import {
 	functions,
@@ -221,6 +231,74 @@ const fetchSimilarCards = (cardID : CardID, lastUpdated : MillisecondsSinceEpoch
 	});
 };
 
+const similarCardsForQueryCallable = httpsCallable<SimilarCardsForQueryRequestData, SimilarCardsForQueryResponseData>(functions, 'similarCardsForQuery');
+
+//Neighbours of a free-text query (#685), for the similar-to-query filter. The
+//key is querySimilarityKey's; the answer lands in the similarity map under it.
+//Every outcome settles the key — an empty map is the reducer's "final, nothing
+//matched" — because the filter reports preview until the key exists, and a
+//find dialog left saying "loading" forever is worse than an empty result.
+//Transport failures retry a few times through the same coordinator as key
+//cards; a refused or invalid query does not.
+//WHO IS ASKING, as a number the retry coordinator can version by. The answer
+//depends on the asker (permission to ask at all; which cards they may read),
+//and the reducer drops cached answers when permissions change — but an answer
+//already IN FLIGHT would otherwise land after that drop and be cached for the
+//new asker, and a re-ask would coalesce into it (#685 review). Any change of
+//the permissions object or the uid is a new epoch: the new ask supersedes the
+//old chain, and an old chain that lands anyway is discarded unsettled.
+const askerEpoch = createAskerEpoch();
+const currentAskerEpoch = (state : State) : number => askerEpoch(
+	state.user ? state.user.userPermissions : undefined,
+	state.user && state.user.user ? state.user.user.uid : ''
+);
+
+const fetchQuerySimilarity = (key : string, dispatch : (action : unknown) => unknown) => {
+	const epoch = currentAskerEpoch(store.getState() as State);
+	const settle = (similarity : Record<CardID, number>) => {
+		if (currentAskerEpoch(store.getState() as State) !== epoch) {
+			//Not this asker's answer. Nothing was cached for the key (the
+			//reducer drop found nothing to drop), so no recompute will ask
+			//again on its own and the filter would sit in preview: ask for the
+			//current asker now. Deferred a task, because the coordinator
+			//removes this run's entry only once it settles.
+			setTimeout(() => fetchSimilarCardsIfEnabled(key), 0);
+			return;
+		}
+		dispatch({type: UPDATE_CARD_SIMILARITY, card_id: key, similarity});
+	};
+	const parsed = parseQuerySimilarityKey(key);
+	if (!parsed || !parsed.query || similarityUnavailable) {
+		settle({});
+		return;
+	}
+	let consecutiveTransportErrors = 0;
+	retryCoordinator.request(key, epoch, async (_, isCurrent) : Promise<SimilarityRetryOutcome> => {
+		let result : SimilarCardsForQueryResponseData;
+		try {
+			const response = await similarCardsForQueryCallable({query: parsed.query, card_type: parsed.cardType});
+			result = response.data;
+		} catch (error) {
+			consecutiveTransportErrors++;
+			if (consecutiveTransportErrors < MAX_CONSECUTIVE_TRANSPORT_ERRORS) {
+				console.warn(`[similarity] transport failure for query; retrying (${consecutiveTransportErrors}/${MAX_CONSECUTIVE_TRANSPORT_ERRORS}):`, error);
+				return 'retry';
+			}
+			console.warn(`[similarity] transport failure for query; giving up after ${consecutiveTransportErrors} attempts:`, error);
+			if (isCurrent()) settle({});
+			return 'done';
+		}
+		if (!isCurrent()) return 'done';
+		if (result.success == false) {
+			console.warn(`similarCardsForQuery failed: ${result.code}: ${result.error}`);
+			settle({});
+			return 'done';
+		}
+		settle(Object.fromEntries(result.cards));
+		return 'done';
+	});
+};
+
 //Returns true if you should expect an UPDATE_CARD_SIMLIARITY for that cardID in the future, and false if not.
 export const fetchSimilarCardsIfEnabled = (cardID : CardID) : boolean => {
 	if (!QDRANT_ENABLED) return false;
@@ -230,6 +308,18 @@ export const fetchSimilarCardsIfEnabled = (cardID : CardID) : boolean => {
 
 	if (similarity[cardID]) {
 		return false;
+	}
+
+	if (isQuerySimilarityKey(cardID)) {
+		//The callable refuses a user without AI permission; settle at once
+		//rather than spend a round trip on a known refusal. Returns true
+		//either way: the settle is the UPDATE_CARD_SIMILARITY promised.
+		if (!selectUserMayUseAI(state)) {
+			store.dispatch({type: UPDATE_CARD_SIMILARITY, card_id: cardID, similarity: {}});
+			return true;
+		}
+		fetchQuerySimilarity(cardID, store.dispatch);
+		return true;
 	}
 
 	const cards = selectRawCards(state);

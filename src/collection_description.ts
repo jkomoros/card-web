@@ -10,6 +10,7 @@ import {
 	makeConfigurableFilter,
 	queryFilter,
 	queryTextFromQueryFilter,
+	filterSearchesByMeaning,
 	SET_INFOS,
 	SELECTED_FILTER_NAME,
 	parseRelativeDate,
@@ -108,6 +109,13 @@ const logSlowCollectionWork = (operation : string, description : CollectionDescr
 	if (!perfEnabled()) return;
 	const executionContext = typeof document === 'undefined' ? 'worker' : 'main';
 	console.log(`[PERF] ${executionContext} collection ${operation}: ${duration.toFixed(1)}ms over ${count} cards for ${description.serialize()}`);
+};
+
+//Whether the description's text clause is a search by meaning (#685), so the
+//find dialog reopened on it comes back in that mode.
+export const collectionDescriptionSearchesByMeaning = (description : CollectionDescription) : boolean => {
+	if (!description) return false;
+	return description.filters.some(filterSearchesByMeaning);
 };
 
 export const queryTextFromCollectionDescription = (description : CollectionDescription) : string => {

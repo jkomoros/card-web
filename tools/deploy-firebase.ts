@@ -26,6 +26,9 @@ export const deployFirebase = (flags: DeployFlags): void => {
 			'updateCardEmbedding',
 			'reindexCardEmbeddings',
 			'similarCards',
+			//#685: search by meaning. Omitting it here would leave the
+			//find dialog's toggle calling a function that was never deployed.
+			'similarCardsForQuery',
 			'semanticSort'
 		);
 	}

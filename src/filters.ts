@@ -52,6 +52,7 @@ import {
 
 import {
 	CARD_TYPE_CONFIGURATION,
+	DEFAULT_CARD_TYPE,
 	BODY_CARD_TYPES,
 	REFERENCE_TYPES,
 	KEY_CARD_ID_PLACEHOLDER,
@@ -179,6 +180,11 @@ import {
 	requestSimilarity
 } from './similarity-request.js';
 
+import {
+	normalizeSimilarityQuery,
+	querySimilarityKey
+} from '../shared/query-similarity.js';
+
 const INBOUND_SUFFIX = '-inbound';
 const OUTBOUND_SUFFIX = '-outbound';
 const DIRECT_PREFIX = 'direct-';
@@ -211,6 +217,9 @@ export const EXPAND_FILTER_NAME = 'expand';
 export const QUERY_STRICT_FILTER_NAME = 'query-strict';
 const SIMILAR_FILTER_NAME = 'similar';
 const SIMILAR_CUTOFF_FILTER_NAME = 'similar-cutoff';
+//Cards similar in meaning to free text (#685). Exported for the find dialog's
+//selector and the catalog/palette family tables.
+export const SIMILAR_TO_QUERY_FILTER_NAME = 'similar-to-query';
 //About as in 'about this concept'. Ideally it would have been 'concept', but
 //that's reserved for the cardType filter. It used to be 'about' but that
 //conflicts with section name in production.
@@ -300,6 +309,15 @@ export const missingConceptFilter = (conceptStr : string = KEY_CARD_ID_PLACEHOLD
 };
 export const queryFilter = (queryText : string, strict = false) : ConfigurableFilterName => {
 	return (strict ? QUERY_STRICT_FILTER_NAME : QUERY_FILTER_NAME)  + '/' + encodeURIComponent(queryText).split('%20').join('+');
+};
+//The same text encoding as queryFilter, so safeDecodeQueryString reads it back.
+//cardType is the faux card's type the query is embedded as; '' means the
+//default card type.
+//An unknown card type (a hand-edited argument box) is written as the default,
+//never verbatim: a stray slash in it would split the clause.
+export const similarToQueryFilter = (queryText : string, cardType = '') : ConfigurableFilterName => {
+	const type = CARD_TYPE_CONFIGURATION[cardType as CardType] ? cardType : DEFAULT_CARD_TYPE;
+	return SIMILAR_TO_QUERY_FILTER_NAME + '/' + encodeURIComponent(queryText).split('%20').join('+') + '/' + type;
 };
 
 // Relative date types and interfaces
@@ -899,9 +917,14 @@ const makeCombineConfigurableFilter = (_ : ConfigurableFilterType, ...remainingP
 //words a person typed, so every surface that wanted them (the pill row's own
 //argument box, the find box seeded from a collection) had to either re-implement
 //the decode or show the URL spelling.
+//similar-to-query (#685) spells its text argument the same way, first, so the
+//one reader serves it too: the find box reopened on a search-by-meaning
+//collection gets its words back.
 const configurableFilterIsQuery = (filterName : string) : boolean => {
-	return filterName.startsWith(QUERY_FILTER_NAME + '/') || filterName.startsWith(QUERY_STRICT_FILTER_NAME + '/');
+	return filterName.startsWith(QUERY_FILTER_NAME + '/') || filterName.startsWith(QUERY_STRICT_FILTER_NAME + '/') || filterSearchesByMeaning(filterName);
 };
+
+export const filterSearchesByMeaning = (filterName : string) : boolean => filterName.startsWith(SIMILAR_TO_QUERY_FILTER_NAME + '/');
 
 //decodeURIComponent THROWS on a malformed percent escape ('%', 'foo%zz'), and
 //nothing upstream validates the path, so /c/query/%/ used to take out the whole
@@ -1090,6 +1113,41 @@ const makeSimilarConfigurableFilter = (_ : ConfigurableFilterType, rawCardID : U
 	return [func, false];
 };
 
+//similar-to-query/<text>/<card-type> (#685): the cards whose embeddings are
+//nearest a faux card of <card-type> whose body is <text>, scored by
+//similarity for the default sort. The neighbours come from the
+//similarCardsForQuery callable and ride in the same similarity map as a key
+//card's, under querySimilarityKey (shared/query-similarity.ts) — so they reach
+//the corpus worker and re-key its subscriptions with no plumbing of their own.
+//
+//Until they arrive the filter matches nothing and says preview, exactly as
+//similar/ does while a key card's neighbours are in flight. A caller without
+//AI permission, or with Qdrant off, gets a settled empty answer: nothing
+//matches. (The callable is the gate; the client only avoids asking a question
+//it knows will be refused.)
+const makeSimilarToQueryConfigurableFilter = (_ : ConfigurableFilterType, rawQueryString : URLPart, rawCardType : URLPart = '') : ConfigurableFilterFuncFactoryResult => {
+	const query = normalizeSimilarityQuery(safeDecodeQueryString(rawQueryString || ''));
+	const cardType = CARD_TYPE_CONFIGURATION[rawCardType as CardType] ? rawCardType as CardType : DEFAULT_CARD_TYPE;
+	const key = querySimilarityKey(query, cardType);
+
+	//Once per similarity-map identity, not once per card: the request is the
+	//filter's side effect, and the map changes identity when it lands.
+	const scoresFor = memoize((cardSimilarity : CardSimilarityMap) : {scores : SortExtra | null, preview : boolean} => {
+		if (!query) return {scores: {}, preview: false};
+		const scores = cardSimilarity[key];
+		if (scores) return {scores, preview: false};
+		return {scores: null, preview: fetchSimilarCardsIfEnabled(key)};
+	});
+
+	const func = function(card : ProcessedCard, extras : FilterExtras) : FilterFuncResult {
+		const {scores, preview} = scoresFor(extras.cardSimilarity);
+		const value = scores ? scores[card.id] || 0 : 0;
+		return {matches: value > 0, sortExtra: value, preview};
+	};
+
+	return [func, false];
+};
+
 //Fallback configurable filter
 const makeNoOpConfigurableFilter = () : ConfigurableFilterFuncFactoryResult => {
 	return [() => ({matches: true}),  false];
@@ -1141,6 +1199,8 @@ export const CONFIGURABLE_FILTER_URL_PARTS = {
 	[SIMILAR_FILTER_NAME]: 1,
 	//key card, float
 	[SIMILAR_CUTOFF_FILTER_NAME]: 2,
+	//query text, card type
+	[SIMILAR_TO_QUERY_FILTER_NAME]: 2,
 	[ABOUT_CONCEPT_FILTER_NAME]: 1,
 	[MISSING_CONCEPT_FILTER_NAME]: 1,
 	[SAME_TYPE_FILTER_NAME]: 1,
@@ -1531,6 +1591,22 @@ export const CONFIGURABLE_FILTER_INFO : ConfigurableFilterConfigurationMap = {
 			type: 'key-card',
 			description: 'Key card',
 			default: KEY_CARD_ID_PLACEHOLDER
+		}],
+	},
+	[SIMILAR_TO_QUERY_FILTER_NAME]: {
+		factory: makeSimilarToQueryConfigurableFilter,
+		suppressLabels: true,
+		description: 'Selects cards whose meaning is close to some text, best match first. Needs permission to use AI.',
+		arguments: [{
+			type: 'text',
+			description: 'Text',
+			default: 'foo',
+		},
+		{
+			type: 'text',
+			description: 'Card type',
+			help: 'The text is compared as if it were a card of this type, so matches lean toward cards of that type',
+			default: DEFAULT_CARD_TYPE,
 		}],
 	},
 	[SIMILAR_CUTOFF_FILTER_NAME]: {

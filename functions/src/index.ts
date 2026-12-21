@@ -41,6 +41,7 @@ import {
 	reindexCardEmbeddings as reindexCardEmbeddingsImpl,
 	cleanupOldEmbeddings as cleanupOldEmbeddingsImpl,
 	similarCards as similarCardsImpl,
+	similarCardsForQuery as similarCardsForQueryImpl,
 	semanticSort as semanticSortImpl
 } from './embeddings.js';
 
@@ -136,6 +137,8 @@ screenshotApp.get('/:id', async (req, res) => {
 export const semanticSort = onCall({}, semanticSortImpl);
 
 export const similarCards = onCall({}, similarCardsImpl);
+
+export const similarCardsForQuery = onCall({}, similarCardsForQueryImpl);
 
 export const screenshot = onRequest({
 	memory: '1GiB'

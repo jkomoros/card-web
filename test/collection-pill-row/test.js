@@ -624,6 +624,28 @@ describe('the pill row', () => {
 				'only the argument the control owns changes');
 		});
 
+		//#685 review: similar-to-query's first argument is prose spelled like a
+		//query's. Shown raw it read back as escapes; written back raw, `a/b c`
+		//cut the query at the slash and left `content` as a stray card-type
+		//filter that silently narrowed the collection.
+		it('shows and writes back search-by-meaning text as words, not escapes', async () => {
+			const element = await mount({ expression: [filter('similar-to-query/either%2For+100%25/concept')], index: 0 });
+			let next = null;
+			element.addEventListener('expression-modified', (e) => { next = e.detail.expression; });
+			const inputs = [...element.shadowRoot.querySelectorAll('.argument input')];
+			assert.strictEqual(inputs.length, 2, 'text and card type');
+			assert.strictEqual(inputs[0].value, 'either/or 100%');
+			assert.strictEqual(inputs[1].value, 'concept');
+
+			inputs[0].value = 'a/b c';
+			inputs[0].dispatchEvent(new dom.window.Event('change', { bubbles: true, composed: true }));
+			assert.deepStrictEqual(next, [filter('similar-to-query/a%2Fb+c/concept')]);
+
+			inputs[1].value = 'not/a type';
+			inputs[1].dispatchEvent(new dom.window.Event('change', { bubbles: true, composed: true }));
+			assert.deepStrictEqual(next, [filter('similar-to-query/either%2For+100%25/content')], 'an unknown type is written as the default, never verbatim');
+		});
+
 		//The refusal is the point: a manual clause is one this layer said it
 		//could not model, and offering a control for it would be a promise the
 		//compiler cannot keep.

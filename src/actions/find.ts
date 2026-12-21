@@ -3,7 +3,8 @@ import {
 } from './editor.js';
 
 import {
-	queryTextFromCollectionDescription
+	queryTextFromCollectionDescription,
+	collectionDescriptionSearchesByMeaning
 } from '../collection_description.js';
 
 import {
@@ -34,6 +35,7 @@ import {
 	FIND_UPDATE_QUERY,
 	FIND_UPDATE_RENDER_OFFSET,
 	FIND_UPDATE_SORT_BY_RECENT,
+	FIND_UPDATE_SEMANTIC_SEARCH,
 	FIND_UPDATE_STICKY_FILTERS,
 	SomeAction
 } from '../actions.js';
@@ -151,9 +153,14 @@ const launchFind = (typ : LaunchableFindDialogType, starterQuery? : string, lock
 	//query and must keep being read as one. So the distinction is made here,
 	//before the fallback, and nowhere else.
 	const seeded = Boolean(starterQuery);
+	//Only the generic dialog is reopened in search by meaning: a picker's
+	//results are cards to pick, and its text came from the collection only as
+	//a starting point.
+	let semanticSearch = false;
 	if (!starterQuery) {
 		const description = selectActiveCollectionDescription(getState());
 		starterQuery = queryTextFromCollectionDescription(description);
+		semanticSearch = typ === FIND_DIALOG_OPEN && collectionDescriptionSearchesByMeaning(description);
 	}
 	if (!lockedCardTypeFilter) lockedCardTypeFilter = '';
 	//Only FIND_CARD_TO_LINK can be seeded, so only its action shape carries the
@@ -165,6 +172,15 @@ const launchFind = (typ : LaunchableFindDialogType, starterQuery? : string, lock
 			query: starterQuery,
 			cardTypeFilter: lockedCardTypeFilter,
 			literal: seeded,
+		});
+		return;
+	}
+	if (typ === FIND_DIALOG_OPEN) {
+		dispatch({
+			type: typ,
+			query: starterQuery,
+			cardTypeFilter: lockedCardTypeFilter,
+			semanticSearch,
 		});
 		return;
 	}
@@ -191,5 +207,12 @@ export const findUpdateSortByRecent = (sortByRecent : boolean) : SomeAction => {
 	return {
 		type: FIND_UPDATE_SORT_BY_RECENT,
 		sortByRecent,
+	};
+};
+
+export const findUpdateSemanticSearch = (semanticSearch : boolean) : SomeAction => {
+	return {
+		type: FIND_UPDATE_SEMANTIC_SEARCH,
+		semanticSearch,
 	};
 };

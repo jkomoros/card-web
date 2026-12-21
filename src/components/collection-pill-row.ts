@@ -72,6 +72,8 @@ import {
 	piecesForConfigurableFilter,
 	queryFilter,
 	queryTextFromQueryFilter,
+	similarToQueryFilter,
+	SIMILAR_TO_QUERY_FILTER_NAME,
 	splitCompoundFilter,
 } from '../filters.js';
 
@@ -465,6 +467,9 @@ class CollectionPillRow extends LitElement {
 		//the way in and re-spelled on the way out (see _applyArgumentValue) —
 		//the box holds the words, the URL holds the encoding, and neither can
 		//leak into the other.
+		//similar-to-query (#685) leads with the same prose argument; only that
+		//first piece is prose, the card type after it is a name.
+		if (family === SIMILAR_TO_QUERY_FILTER_NAME) return pieces.map((piece, i) => i === 0 ? {...piece, value: queryTextFromQueryFilter(leaf.filter)} : piece);
 		if (!queryFamily(family)) return pieces;
 		return pieces.map(piece => ({...piece, value: queryTextFromQueryFilter(leaf.filter)}));
 	}
@@ -565,9 +570,14 @@ class CollectionPillRow extends LitElement {
 		//filter's own reader throw on a path this composer had just written.
 		//The query families take exactly one argument, so the speller's output
 		//is the whole clause.
+		//similar-to-query's text goes through its own speller for the same
+		//reason: joined raw, `a/b` became a cut-off query plus a stray card-type
+		//filter (#685 review). The untouched piece is read back decoded.
 		const spelling = queryFamily(family) ?
 			queryFilter(value, family === QUERY_STRICT_FILTER_NAME) :
-			family + '/' + pieces.map(piece => piece.value).join('/');
+			family === SIMILAR_TO_QUERY_FILTER_NAME ?
+				similarToQueryFilter(subIndex === 0 ? value : queryTextFromQueryFilter(leaf.filter), subIndex === 1 ? value : (pieces[1] ? pieces[1].value : '')) :
+				family + '/' + pieces.map(piece => piece.value).join('/');
 		const node = this._node;
 		//A negated clause keeps its negation across an argument edit. It has to
 		//go back through negatedExpressionNode rather than being re-wrapped by

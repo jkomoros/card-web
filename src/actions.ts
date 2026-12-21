@@ -247,6 +247,7 @@ export const FIND_CARD_TO_CONFIGURE = CONFIGURE;
 export const FIND_CARD_CONFIGURED = 'FIND_CARD_CONFIGURED';
 export const FIND_UPDATE_CARD_TYPE_FILTER = 'FIND_UPDATE_CARD_TYPE_FILTER';
 export const FIND_UPDATE_SORT_BY_RECENT = 'FIND_UPDATE_SORT_BY_RECENT';
+export const FIND_UPDATE_SEMANTIC_SEARCH = 'FIND_UPDATE_SEMANTIC_SEARCH';
 export const FIND_UPDATE_STICKY_FILTERS = 'FIND_UPDATE_STICKY_FILTERS';
 //Maintenance
 export const UPDATE_EXECUTED_MAINTENANCE_TASKS = 'UPDATE_EXECUTED_MAINTENANCE_TASKS';
@@ -1063,7 +1064,9 @@ type ActionEditingSimilarityPending = {
 type ActionFindDialogOpen = {
 	type: typeof FIND_DIALOG_OPEN,
 	query: string,
-	cardTypeFilter: string
+	cardTypeFilter: string,
+	//Reopened on a search-by-meaning collection (#685).
+	semanticSearch?: boolean
 };
 
 type ActionFindDialogClose = {
@@ -1144,6 +1147,11 @@ type ActionFindUpdateStickyFilters = {
 type ActionFindUpdateSortByRecent = {
 	type: typeof FIND_UPDATE_SORT_BY_RECENT,
 	sortByRecent: boolean
+};
+
+type ActionFindUpdateSemanticSearch = {
+	type: typeof FIND_UPDATE_SEMANTIC_SEARCH,
+	semanticSearch: boolean
 };
 
 type ActionUpdateExecutedMaintenanceTasks = {
@@ -1547,6 +1555,7 @@ export type SomeAction = ActionAIRequestStarted
 	| ActionFindCardConfigured
 	| ActionFindUpdateCardTypeFilter
 	| ActionFindUpdateSortByRecent
+	| ActionFindUpdateSemanticSearch
 	| ActionFindUpdateStickyFilters
 	| ActionUpdateExecutedMaintenanceTasks
 	| ActionUpdateMaintenanceTaskActive

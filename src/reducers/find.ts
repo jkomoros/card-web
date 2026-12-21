@@ -12,6 +12,7 @@ import {
 	FIND_CARD_CONFIGURED,
 	FIND_UPDATE_CARD_TYPE_FILTER,
 	FIND_UPDATE_SORT_BY_RECENT,
+	FIND_UPDATE_SEMANTIC_SEARCH,
 	FIND_UPDATE_STICKY_FILTERS,
 	SomeAction
 } from '../actions.js';
@@ -36,6 +37,7 @@ const INITIAL_STATE : FindState = {
 	permissions: false,
 	referencing: false,
 	sortByRecent: false,
+	semanticSearch: false,
 	cardTypeFilter: '',
 	cardTypeFilterLocked: false,
 	configuring: false,
@@ -75,6 +77,7 @@ const app = (state : FindState = INITIAL_STATE, action : SomeAction) : FindState
 			queryIsLiteral: false,
 			renderOffset: 0,
 			sortByRecent: false,
+			semanticSearch: Boolean(action.semanticSearch),
 			cardTypeFilter: '',
 			cardTypeFilterLocked: false,
 			open: true
@@ -87,6 +90,7 @@ const app = (state : FindState = INITIAL_STATE, action : SomeAction) : FindState
 			activeQuery: '',
 			queryIsLiteral: false,
 			sortByRecent: false,
+			semanticSearch: false,
 			cardTypeFilter: '',
 			cardTypeFilterLocked: false,
 		};
@@ -117,6 +121,7 @@ const app = (state : FindState = INITIAL_STATE, action : SomeAction) : FindState
 			referencing: false,
 			configuring: false,
 			sortByRecent: false,
+			semanticSearch: false,
 			cardTypeFilter: '',
 			renderOffset: 0,
 			cardTypeFilterLocked: false,
@@ -142,6 +147,7 @@ const app = (state : FindState = INITIAL_STATE, action : SomeAction) : FindState
 			queryIsLiteral: false,
 			renderOffset: 0,
 			sortByRecent: false,
+			semanticSearch: false,
 			cardTypeFilter: '',
 			cardTypeFilterLocked: false,
 		};
@@ -159,6 +165,7 @@ const app = (state : FindState = INITIAL_STATE, action : SomeAction) : FindState
 			queryIsLiteral: false,
 			renderOffset: 0,
 			sortByRecent: true,
+			semanticSearch: false,
 			cardTypeFilter: action.cardTypeFilter || '',
 			cardTypeFilterLocked: !!action.cardTypeFilter,
 		};
@@ -181,6 +188,7 @@ const app = (state : FindState = INITIAL_STATE, action : SomeAction) : FindState
 			queryIsLiteral: false,
 			renderOffset: 0,
 			sortByRecent: false,
+			semanticSearch: false,
 			cardTypeFilter: '',
 			cardTypeFilterLocked: false,
 		};
@@ -203,6 +211,12 @@ const app = (state : FindState = INITIAL_STATE, action : SomeAction) : FindState
 		return {
 			...state,
 			sortByRecent: action.sortByRecent,
+		};
+	case FIND_UPDATE_SEMANTIC_SEARCH:
+		return {
+			...state,
+			semanticSearch: action.semanticSearch,
+			renderOffset: 0,
 		};
 	default:
 		return state;

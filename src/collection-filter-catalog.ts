@@ -125,7 +125,7 @@ const COMMON_FILTER_ORDER = [
 ];
 
 const COMMON_FILTERS = new Set(COMMON_FILTER_ORDER);
-const SIMILARITY_FILTERS = new Set(['similar', 'similar-cutoff', 'same-type', 'different-type']);
+const SIMILARITY_FILTERS = new Set(['similar', 'similar-cutoff', 'similar-to-query', 'same-type', 'different-type']);
 const STRUCTURAL_FILTERS = new Set(['combine', 'exclude', 'expand', 'limit', 'offset']);
 const SOURCE_ONLY_FILTERS = new Set(['combine', 'exclude', 'expand']);
 

@@ -16,7 +16,8 @@
 //                  references-{in,out}bound/…,
 //                  direct-references{,-inbound,-outbound}/…
 //  similarity      similar/…, similar-cutoff/…,              --app-clause-similarity-color
-//                  same-type/…, different-type/…               rose
+//                  similar-to-query/…, same-type/…,            rose
+//                  different-type/…
 //  text            query/…, query-strict/…, cards/…,         --app-clause-text-color
 //                  about-concept/…, missing-concept/…          terracotta
 //  card-property   starred, unstarred, published,            --app-clause-property-color
@@ -158,7 +159,7 @@ export const collectionFilterIsStructural = (filter : string) : boolean =>
 //key-card, so untested-for they would all come out as relationships. "Cards
 //like this one" and "cards this one links to" are different questions and the
 //squint test is precisely the place that difference has to survive.
-const SIMILARITY_FAMILIES : ReadonlySet<string> = new Set(['similar', 'similar-cutoff', 'same-type', 'different-type']);
+const SIMILARITY_FAMILIES : ReadonlySet<string> = new Set(['similar', 'similar-cutoff', 'similar-to-query', 'same-type', 'different-type']);
 
 //The three date families by name, because `categoryFor` names them too: they
 //also declare a `date` argument, so this is belt-and-braces rather than the

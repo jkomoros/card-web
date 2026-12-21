@@ -220,6 +220,7 @@ const CONFIGURABLE_SYNONYMS : Record<string, string[]> = {
 	//SIMILARITY.
 	'similar': ['like this', 'related', 'nearby', 'resembles', 'closest'],
 	'similar-cutoff': ['very similar', 'similarity threshold', 'closer than', 'strongly related'],
+	'similar-to-query': ['by meaning', 'semantic search', 'about', 'means', 'related to words'],
 	'same-type': ['same kind', 'matching type', 'like this card type'],
 	'different-type': ['other kinds', 'different kind', 'not this type'],
 	//SPECIFIC CARDS AND SLICING.
@@ -482,6 +483,7 @@ const CONFIGURABLE_COPY : Record<string, string> = {
 	'offset': 'Skips the first few cards, so a limit after it reads as the next page.',
 	'similar': 'Cards that read like a card you pick, closest first.',
 	'similar-cutoff': 'Cards that read like a card you pick, but only those above a closeness you set.',
+	'similar-to-query': 'Cards whose meaning is close to words you type, closest first, whether or not they contain them.',
 	'same-type': 'Cards of the same kind as a card you pick.',
 	'different-type': 'Cards of a different kind from a card you pick.',
 	'exclude': 'Everything a nested condition does not keep. The palette spells this as inverting a condition; you only meet the word in source.',

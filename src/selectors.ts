@@ -80,6 +80,7 @@ import {
 	queryFilter,
 	CARD_FILTER_DESCRIPTIONS,
 	similarFilter,
+	similarToQueryFilter,
 	limitFilter,
 	excludeFilter,
 	cardsFilter,
@@ -210,7 +211,8 @@ import {
 	TAB_CONFIGURATION,
 	TAB_OVERRIDES_CONFIGURATION,
 	OPENAI_ENABLED,
-	ANTHROPIC_ENABLED
+	ANTHROPIC_ENABLED,
+	QDRANT_ENABLED
 } from './config.GENERATED.SECRET.js';
 
 import {
@@ -487,6 +489,7 @@ const selectActiveQueryText = (state : State) => state.find ? state.find.activeQ
 //Ctrl-L) rather than a query somebody typed. See FindState.queryIsLiteral.
 const selectFindQueryIsLiteral = (state : State) => state.find ? state.find.queryIsLiteral : false;
 export const selectFindSortByRecent = (state : State) => state.find ? state.find.sortByRecent : false;
+export const selectFindSemanticSearch = (state : State) => state.find ? state.find.semanticSearch : false;
 export const selectFindCardTypeFilter = (state : State) => state.find ? state.find.cardTypeFilter : '';
 export const selectFindCardTypeFilterLocked = (state : State) => state.find ? state.find.cardTypeFilterLocked : false;
 
@@ -773,6 +776,13 @@ export const selectUserMayUseAI = createSelector(
 	selectComposedPermissions,
 	//TODO: note this logic is technically wrong; some uses of this selector use it to see if they can rely on semantic embeddings, which is only OPENAI, not anthropic.
 	(admin, permissions) => (OPENAI_ENABLED || ANTHROPIC_ENABLED) && (admin || permissions[PERMISSION_REMOTE_AI] || false)
+);
+
+//Search by meaning (#685) embeds the query with OpenAI and looks it up in
+//Qdrant, so it needs both, and the AI permission the callable checks.
+export const selectUserMaySearchByMeaning = createSelector(
+	selectUserMayUseAI,
+	(mayUseAI) => Boolean(QDRANT_ENABLED && OPENAI_ENABLED && mayUseAI)
 );
 
 export const selectUserMayEdit = createSelector(
@@ -2695,6 +2705,16 @@ export const selectQueryOperatorVocabulary = createSelector(
 	})
 );
 
+//The find dialog's TEXT clause: a word search, or — in search by meaning, which
+//the caller has already checked the user may use — the cards similar to the
+//text as a faux card of the chosen type (#685). A card type filter that is a
+//union (or none) embeds the text as the default type.
+export const findTextClause = (text : string, byMeaning : boolean, cardTypeFilter : string) : string => {
+	if (!byMeaning || !text) return queryFilter(text);
+	const cardType = cardTypeFilter && CARD_TYPE_CONFIGURATION[cardTypeFilter as CardType] ? cardTypeFilter as CardType : '';
+	return similarToQueryFilter(text, cardType);
+};
+
 export const selectCollectionDescriptionForQuery = createSelector(
 	selectActiveQueryText,
 	selectFindCardTypeFilter,
@@ -2706,7 +2726,9 @@ export const selectCollectionDescriptionForQuery = createSelector(
 	selectFilters,
 	selectQueryOperatorVocabulary,
 	selectFindQueryIsLiteral,
-	(queryText, cardTypeFilter, sortByRecent, cardID, generic, stickyEnabled, stickyExpression, knownFilters, vocabulary, queryIsLiteral) => {
+	selectFindSemanticSearch,
+	selectUserMaySearchByMeaning,
+	(queryText, cardTypeFilter, sortByRecent, cardID, generic, stickyEnabled, stickyExpression, knownFilters, vocabulary, queryIsLiteral, semanticSearch, maySearchByMeaning) => {
 		//ONE PARSER, AND THIS SURFACE READS ALL OF IT (owner, F4). It used to
 		//call extractFiltersFromQuery, which returns only [text, filters]
 		//because that is all the old grammar could produce. The shared parser
@@ -2763,7 +2785,14 @@ export const selectCollectionDescriptionForQuery = createSelector(
 			//If there's no query, return the similar cards to the current card
 			return new CollectionDescription('everything', baseFilters, sort);
 		}
-		const query = queryFilter(parsed.text);
+		//SEARCH BY MEANING swaps only the TEXT clause (#685): typed operators,
+		//the card type radio and the sticky expression still AND on, so the
+		//neighbours are narrowed exactly as a word search would be. The text is
+		//embedded as a card of the chosen type when one single type is chosen
+		//(the issue's faux card); a union or no choice embeds it as the default
+		//type. Without permission the toggle is not drawn, and a stale true is
+		//ignored here, so the query stays a word search — the issue's no-op.
+		const query = findTextClause(parsed.text, semanticSearch && maySearchByMeaning, cardTypeFilter);
 		//A TYPED ORDER OUTRANKS THE 'sort by recent' CHECKBOX, and a typed set
 		//outranks the everything default: both are the user saying it in words,
 		//in this query, rather than a setting left over from an earlier one.

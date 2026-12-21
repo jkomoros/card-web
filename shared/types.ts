@@ -1010,3 +1010,26 @@ export type SimilarCardsResponseData = {
 	success: true
 	cards: CardSimilarityItem[]
 };
+
+/**
+ * Request data for cards similar to a free-text query (#685). The query is
+ * embedded as the body of a faux card of card_type (default: the default card
+ * type), so it carries the same date-and-type suffix every stored embedding
+ * does. Limits: shared/query-similarity.ts.
+ */
+export type SimilarCardsForQueryRequestData = {
+	query: string,
+	card_type?: string
+};
+
+/**
+ * Only cards the caller may read are returned, best first.
+ */
+export type SimilarCardsForQueryResponseData = {
+	success: false,
+	code: 'qdrant-disabled' | 'insufficient-permissions' | 'invalid-argument' | 'unknown'
+	error: string
+} | {
+	success: true
+	cards: CardSimilarityItem[]
+};

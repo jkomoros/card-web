@@ -21,6 +21,7 @@ import {
 	EXPECT_FETCHED_CARDS,
 	SomeAction,
 	UPDATE_CARD_SIMILARITY,
+	UPDATE_USER_PERMISSIONS,
 	UPDATE_WORKER_IDF,
 	STOP_EXPECTING_FETCHED_CARDS,
 	CLEAR_ENQUEUED_CARD_UPDATES,
@@ -43,6 +44,10 @@ import {
 	State,
 	SectionID
 } from '../types.js';
+
+import {
+	isQuerySimilarityKey
+} from '../../shared/query-similarity.js';
 
 import {
 	TypedObject
@@ -90,6 +95,14 @@ const pruneCardSimilarityByIDs = (similarity : CardSimilarityMap, changedIDs : C
 	const result = {...similarity};
 	for (const key of keysToDelete) delete result[key];
 	return result;
+};
+
+const dropQuerySimilarity = (state : DataState) : DataState => {
+	const keys = Object.keys(state.cardSimilarity).filter(isQuerySimilarityKey);
+	if (!keys.length) return state;
+	const cardSimilarity = {...state.cardSimilarity};
+	for (const key of keys) delete cardSimilarity[key];
+	return {...state, cardSimilarity};
 };
 
 const pruneCardSimilarity = (similarity : CardSimilarityMap, changedCards : Cards) : CardSimilarityMap =>
@@ -407,6 +420,15 @@ const app = (state: DataState = INITIAL_STATE, action : SomeAction) : DataState 
 			//replaced it is better for churn but removed the only bound.
 			cardSimilarity: boundedCardSimilarity(state.cardSimilarity, action.card_id, action.similarity)
 		};
+	case UPDATE_USER_PERMISSIONS:
+		//A query's neighbours (#685) depend on WHO asked: the callable needs
+		//AI permission and returns only cards the caller may read, and a
+		//signed-out or not-yet-permitted asker is settled with an empty
+		//answer. Permissions arrive (and change, and clear on sign-out)
+		//through this action, so every cached query answer is from a
+		//different asker after it. Key cards' entries do not depend on the
+		//asker and stay.
+		return dropQuerySimilarity(state);
 	case UPDATE_WORKER_IDF:
 		return {
 			...state,
