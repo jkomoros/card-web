@@ -50,7 +50,10 @@ import {
 } from './writers.js';
 
 export const DEFAULT_SITE = 'thecompendium.cards';
-export const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
+//Long enough for someone who has to find the tab, sign in to Google and
+//read the page (or whose agent ran the installer for them). The state is
+//random and single-use, so a longer window adds little risk.
+export const DEFAULT_LOGIN_TIMEOUT_MS = 15 * 60 * 1000;
 //A form with a state and a key is well under 4 KB; refuse to buffer more.
 const MAX_BODY_BYTES = 64 * 1024;
 //After the 303, how long to keep serving /done before stopping anyway (the
@@ -68,7 +71,7 @@ which card-web-export --key-file then reads.
                      ~/Library/Application Support/card-web-export/key)
   --no-browser       only print the address to open, don't open a browser
 
-Waits up to 5 minutes. Exit codes: 0 signed in, 2 usage, 1 anything else
+Waits up to 15 minutes. Exit codes: 0 signed in, 2 usage, 1 anything else
 (including Cancel in the browser, or no answer in time).`;
 
 export interface LoginArgs {
@@ -178,6 +181,8 @@ const PAGE_CONNECTED = page('Connected', 'Connected. You can close this tab and 
 const PAGE_CANCELLED = page('Not connected', 'You chose Cancel, so nothing was connected. You can close this tab.');
 const PAGE_BAD_STATE = page('Not connected', 'This sign-in link is not the one the terminal is waiting for, or it was already used. Run <code>card-web-export login</code> again.');
 const pageRefused = (why: string) => page('Not connected', `card-web-export could not use this sign-in: ${why} Return to the terminal for details.`);
+
+const describeDuration = (ms: number): string => ms >= 60000 ? `${Math.round(ms / 60000)} minutes` : `${Math.round(ms / 1000)} seconds`;
 
 const escapeHTML = (text: string): string => text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c] as string));
 
@@ -331,7 +336,7 @@ export const startListener = (options: ListenerOptions): Promise<Listener> => ne
 	server.listen(0, '127.0.0.1', () => {
 		const address = server.address();
 		port = typeof address === 'object' && address ? address.port : 0;
-		timer = setTimeout(() => finish({ ok: false, reason: 'timeout', message: `No answer from the browser within ${Math.round(options.timeoutMs / 1000)} seconds.` }), options.timeoutMs);
+		timer = setTimeout(() => finish({ ok: false, reason: 'timeout', message: `No answer from the browser within ${describeDuration(options.timeoutMs)}.` }), options.timeoutMs);
 		resolveListener({
 			port,
 			outcome,
@@ -421,7 +426,7 @@ export const runLogin = async (argv: string[], environment: LoginEnvironment): P
 	process.once('SIGINT', onSignal);
 	process.once('SIGTERM', onSignal);
 	try {
-		log(`To sign in, open this address in your browser${args.openBrowser ? ' (opening it now)' : ''}:\n\n  ${url}\n\nThen sign in to card-web and choose Allow. If the page says 404, or asks you to use this tab instead of another, reload it (Cmd-Shift-R), or press Reload on its "Update ready" banner. Waiting up to ${Math.round((environment.loginTimeoutMs || DEFAULT_LOGIN_TIMEOUT_MS) / 60000)} minutes...`);
+		log(`To sign in, open this address in your browser${args.openBrowser ? ' (opening it now)' : ''}:\n\n  ${url}\n\nThen sign in to card-web and choose Allow. If the page says 404, or asks you to use this tab instead of another, reload it (Cmd-Shift-R), or press Reload on its "Update ready" banner. Waiting up to ${describeDuration(environment.loginTimeoutMs || DEFAULT_LOGIN_TIMEOUT_MS)}...`);
 		if (environment.onListening) environment.onListening({ port: listener.port, state, url });
 		if (args.openBrowser) (environment.openBrowser || (u => defaultOpenBrowser(u, environment.env)))(url);
 		const result = await listener.outcome;
@@ -429,7 +434,9 @@ export const runLogin = async (argv: string[], environment: LoginEnvironment): P
 			log(`Signed in to ${args.site} as ${result.payload.email || result.payload.uid}. Saved to ${args.keyFile}`);
 			return 0;
 		}
-		log(`Not signed in: ${result.message}`);
+		//The link is spent either way: say exactly how to get a new one.
+		const again = result.reason === 'timeout' || result.reason === 'aborted' ? ' To try again, run `card-web-export login` again (or re-run the installer) for a new link.' : '';
+		log(`Not signed in: ${result.message}${again}`);
 		return 1;
 	} finally {
 		process.removeListener('SIGINT', onSignal);

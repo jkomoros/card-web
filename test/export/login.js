@@ -22,6 +22,7 @@ import {
 	statesMatch,
 	newState,
 	DEFAULT_SITE,
+	DEFAULT_LOGIN_TIMEOUT_MS,
 } from '../../lib/tools/export/login.js';
 
 import {
@@ -436,6 +437,25 @@ describe('export: login listener', function() {
 		assert.match(result.driven.text, /&lt;script&gt;/);
 	});
 
+	it('waits 15 minutes by default, and says so', async () => {
+		assert.strictEqual(DEFAULT_LOGIN_TIMEOUT_MS, 15 * 60 * 1000);
+		secure = await fakeSecureToken(ok);
+		const logs = [];
+		//No loginTimeoutMs: the default applies. Answer at once so the test is quick.
+		const code = await run(['login', '--site', 'example.cards', '--key-file', tmpKeyFile()], {
+			env: { CARD_WEB_EXPORT_SECURETOKEN_URL: secure.endpoint },
+			log: m => logs.push(m),
+			retryPolicy: FAST,
+			openBrowser: () => {},
+			onListening: ({ port, state }) => { request({ port, form: { state, key: KEY } }); },
+		});
+		assert.strictEqual(code, 0);
+		assert.match(logs[0], /Waiting up to 15 minutes\.\.\.$/);
+		const printed = [];
+		await run(['login', '--help'], { env: {}, print: m => printed.push(m) });
+		assert.match(printed[0], /Waits up to 15 minutes\./);
+	});
+
 	it('gives up after the timeout, saving nothing', async () => {
 		secure = await fakeSecureToken(ok);
 		const keyFile = tmpKeyFile();
@@ -443,7 +463,7 @@ describe('export: login listener', function() {
 		const { code, logs, driven } = await login({ endpoint: secure.endpoint, keyFile, timeoutMs: 300, drive: async ({ port }) => port });
 		assert.strictEqual(code, 1);
 		assert.ok(Date.now() - started < 5000);
-		assert.match(logs.at(-1), /Not signed in: No answer from the browser/);
+		assert.match(logs.at(-1), /Not signed in: No answer from the browser within 0 seconds\. To try again, run `card-web-export login` again \(or re-run the installer\) for a new link\./);
 		assert.ok(!fs.existsSync(keyFile));
 		assert.ok(await portIsClosed(driven));
 	});

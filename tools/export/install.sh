@@ -116,7 +116,7 @@ mv "$JS.download" "$JS"
 KEY_FILE="$APP_DIR/key"
 LOGGED_IN=0
 # Signs in through the browser: the exporter prints the address it opens,
-# then waits (up to 5 minutes) for Allow. stdin is /dev/null so nothing it
+# then waits (up to 15 minutes) for Allow. stdin is /dev/null so nothing it
 # runs can read this script from a `curl | bash` pipe.
 login() {
 	say ""

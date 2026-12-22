@@ -61,8 +61,9 @@ It will:
 - in the browser: sign in with your Google account if asked, then choose
   **Allow**. The page then says `Connected. You can close this tab and return
   to the terminal.` Back in Terminal it prints
-  `Signed in to thecompendium.cards as you@example.com. Saved to ...`. It waits up to 5
-  minutes for you; choosing **Cancel** stops the install without changing
+  `Signed in to thecompendium.cards as you@example.com. Saved to ...`. It waits up to 15
+  minutes for you (if that runs out, just run the installer again for a new
+  link); choosing **Cancel** stops the install without changing
   anything.
 - ask: `Folder for your notes [/Users/you/Documents/card-web-notes]:` — press
   Return to accept, or type another folder
