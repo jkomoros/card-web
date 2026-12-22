@@ -603,4 +603,6 @@ In `config.SECRET.json` add a key called `anthropic_api_key`. This will allow th
 
 You can run `npx tsx tools/cli.ts configure-qdrant` to run the configuration and set up the endpoint. It will also be run for you automatically on the next deploy.
 
-You can trigger a reindexing of all cards that need an embedding updated by running `npx tsx tools/cli.ts reindex-card-embeddings`. It will hit the endpoint to trigger an index, running in the background. It will also be run automatically when you do a release.
+You can trigger a reindexing of all cards that need an embedding updated by running `npx tsx tools/cli.ts reindex` (prod) or `npx tsx tools/cli.ts reindex:dev`. It walks the cards page by page and reports each page. It will also be run automatically on every deploy.
+
+The reindex and cleanup endpoints are private: Cloud Run only admits a caller with a Google identity token of a project owner. The CLI gets one from `gcloud auth print-identity-token`, so the deploy's reindex needs `gcloud` installed and signed in (`gcloud auth login`) as an owner of the project. Without it, the deploy still completes and prints a banner saying the reindex did not run.

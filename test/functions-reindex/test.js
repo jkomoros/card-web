@@ -71,4 +71,35 @@ describe('paged embedding reindex', () => {
 		assert.strictEqual((cli.match(/await reindexAfterDeploy\(\);/g) || []).length, 2, 'both deploys use the reporting wrapper');
 		assert.strictEqual((cli.match(/await reindexCardEmbeddings\(reindexCursorArg\(\)\);/g) || []).length, 2, 'both standalone commands accept --cursor');
 	});
+
+	//#807: both were public. A stranger's POST could start a paid re-embed and
+	//a 1 GiB run, or delete every current embedding. Cloud Run's invoker IAM
+	//is the lock (the emulator does not enforce it, so this pins the config;
+	//the refusal itself was verified against DEV), and the deploy's callers
+	//must present an identity token or the deploy's own reindex breaks.
+	it('the embedding admin endpoints are private, and every caller sends an identity token', () => {
+		const strip = (text) => text.replace(/\/\/[^\n]*/g, '');
+		const index = strip(readFileSync(new URL('../../functions/src/index.ts', import.meta.url), 'utf8'));
+		assert.match(index, /const ADMIN_ENDPOINT_INVOKER = 'private';/);
+		for (const name of ['reindexCardEmbeddings', 'cleanupOldEmbeddings']) {
+			assert.match(index, new RegExp(`export const ${name} = onRequest\\(\\{\\s*invoker: ADMIN_ENDPOINT_INVOKER,`), `${name} is private`);
+		}
+		const cli = strip(readFileSync(new URL('../../tools/cli.ts', import.meta.url), 'utf8'));
+		assert.match(cli, /spawnSync\('gcloud', \['auth', 'print-identity-token'\]/, 'the token comes from the operator\'s gcloud');
+		const reindex = cli.slice(cli.indexOf('const reindexCardEmbeddings'), cli.indexOf('const reindexAfterDeploy'));
+		const loop = reindex.slice(reindex.indexOf('for (;;)'));
+		assert.match(loop, /'authorization': 'Bearer ' \+ adminEndpointToken\(\)/, 'the reindex sends it, asked for inside the page loop so a long walk outlives one token');
+		assert.match(cli, /if \(adminTokenCache && Date\.now\(\) - adminTokenCache\.fetchedAt < ADMIN_TOKEN_REUSE_MS\) return adminTokenCache\.token;/, 'reused only while young');
+		assert.ok(/const ADMIN_TOKEN_REUSE_MS = (\d+) \* 60 \* 1000;/.test(cli) && Number(RegExp.$1) < 60, 'and refreshed before the hour a token lives');
+		assert.match(reindex, /HTTP \$\{response\.status\}\$\{adminEndpointRefusalHint\(response\.status\)\}/, 'and an IAM refusal says what to fix');
+		const cleanup = cli.slice(cli.indexOf('const cleanupOldEmbeddings'), cli.indexOf('const setUpCors'));
+		assert.match(cleanup, /input: 'Authorization: Bearer ' \+ adminEndpointToken\(\)/, 'the cleanup sends it too, on stdin');
+		assert.match(cleanup, /'-H', '@-'/);
+		assert.match(cleanup, /if \(result\.status !== 0\) throw new Error/, 'and a refusal is reported, not lost in a detached curl');
+		assert.ok(!/runBackground/.test(cli), 'nothing fires an admin endpoint and forgets it');
+		//The URL lines (unstripped: strip() eats the '//' of https://): one
+		//per caller, each guarded above. No other code calls them by URL.
+		const rawCli = readFileSync(new URL('../../tools/cli.ts', import.meta.url), 'utf8');
+		assert.strictEqual((rawCli.match(/cloudfunctions\.net\/(reindexCardEmbeddings|cleanupOldEmbeddings)'/g) || []).length, 2);
+	});
 });

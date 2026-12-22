@@ -9,7 +9,6 @@ import {
 	CHANGE_ME_SENTINEL,
 	verifyPermissionsLegal,
 	runSync,
-	runBackground,
 	FIREBASE_BIN,
 } from './util.js';
 
@@ -170,6 +169,29 @@ const reindexCursorArg = (): string | null => {
 const reindexResumeHint = (projectId : string, cursor : string | null) : string =>
 	`resume with: npx tsx tools/cli.ts reindex${projectId === FIREBASE_DEV_PROJECT ? ':dev' : ''} --cursor ${cursor || '<start>'}`;
 
+//The embedding admin endpoints are private (#807): Cloud Run refuses a
+//request without a Google identity token of a principal holding run.invoker.
+//The operator's gcloud supplies one; as a project owner they hold the role.
+//This makes gcloud (installed, signed in) a requirement of every deploy's
+//reindex, not only of release's backup. A token lives an hour and the prod
+//walk can outlast it, so it is reused for 45 minutes and then fetched again:
+//gcloud does not cache, and each call is a ~0.6 s network refresh, which per
+//page was ~30% of a 94-page walk.
+const ADMIN_TOKEN_REUSE_MS = 45 * 60 * 1000;
+let adminTokenCache : {token : string, fetchedAt : number} | null = null;
+const adminEndpointToken = (): string => {
+	if (adminTokenCache && Date.now() - adminTokenCache.fetchedAt < ADMIN_TOKEN_REUSE_MS) return adminTokenCache.token;
+	const result = spawnSync('gcloud', ['auth', 'print-identity-token'], {encoding: 'utf8'});
+	const token = result.status === 0 && typeof result.stdout === 'string' ? result.stdout.trim() : '';
+	if (!token) throw new Error(`could not get a Google identity token from gcloud, which the private embedding endpoints require (#807): install gcloud and sign in with \`gcloud auth login\` as a project owner. ${String(result.error || result.stderr || '').replace(/\s+/g, ' ').slice(0, 300)}`);
+	adminTokenCache = {token, fetchedAt: Date.now()};
+	return token;
+};
+
+//A 401/403 from Cloud Run is its own refusal page, not the function's.
+const adminEndpointRefusalHint = (status : number) : string =>
+	status === 401 || status === 403 ? ' (refused by the endpoint\'s invoker IAM: is gcloud signed in as a project owner? `gcloud auth list`)' : '';
+
 const reindexCardEmbeddings = async (startCursor : string | null = null): Promise<void> => {
 	const qdrantInfo = projectConfig.qdrant;
 	const qdrantIsEnabled = OPENAI_ENABLED && qdrantInfo?.api_key && qdrantInfo?.cluster_url;
@@ -196,11 +218,11 @@ const reindexCardEmbeddings = async (startCursor : string | null = null): Promis
 		//throws (the 300 s headers timeout, a reset) carries the hint too.
 		let response : Response;
 		try {
-			response = await fetch(url, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(cursor ? {cursor} : {})});
+			response = await fetch(url, {method: 'POST', headers: {'content-type': 'application/json', 'authorization': 'Bearer ' + adminEndpointToken()}, body: JSON.stringify(cursor ? {cursor} : {})});
 		} catch (err) {
 			throw new Error(`reindexCardEmbeddings page ${page} failed (${reindexResumeHint(projectId, cursor)}): ${String(err).replace(/\s+/g, ' ')}`);
 		}
-		if (!response.ok) throw new Error(`reindexCardEmbeddings page ${page} failed (${reindexResumeHint(projectId, cursor)}): HTTP ${response.status} ${(await response.text()).replace(/\s+/g, ' ').slice(0, 500)}`);
+		if (!response.ok) throw new Error(`reindexCardEmbeddings page ${page} failed (${reindexResumeHint(projectId, cursor)}): HTTP ${response.status}${adminEndpointRefusalHint(response.status)} ${(await response.text()).replace(/\s+/g, ' ').slice(0, 500)}`);
 		const result = await response.json() as {nextCursor : string | null, processed : number, touched : number, reused : number, embedded : number, failed : number, failures : string[]};
 		for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] += result[key] || 0;
 		console.log(`  page ${page}: ${result.processed} cards (touched ${result.touched}, reused ${result.reused}, embedded ${result.embedded}, failed ${result.failed}) — ${totals.processed} so far, ${Math.round((Date.now() - startedAt) / 1000)}s`);
@@ -245,9 +267,20 @@ const cleanupOldEmbeddings = async (): Promise<void> => {
 	console.log(`Will delete embedding versions: ${versionsToDelete.join(', ')}`);
 
 	const url = 'https://' + REGION + '-' + projectId + '.cloudfunctions.net/cleanupOldEmbeddings';
-	console.log('Running in the background: ' + url);
+	//In the foreground and checked (#807): it used to be a detached curl whose
+	//output went nowhere, so a refusal by the now-private endpoint would have
+	//looked like success. curl, not fetch: the cleanup may run past fetch's
+	//300 s headers timeout. The token goes in on stdin (`-H @-`), not argv,
+	//where any local process could read it.
+	console.log('Cleaning up via ' + url);
 	const data = JSON.stringify({ versions: versionsToDelete });
-	runBackground('curl', ['-X', 'POST', '-H', 'Content-Type: application/json', '-d', data, url]);
+	const result = spawnSync('curl', ['--silent', '--show-error', '--fail-with-body', '--max-time', '3700', '-X', 'POST', '-H', 'Content-Type: application/json', '-H', '@-', '-d', data, url], {
+		input: 'Authorization: Bearer ' + adminEndpointToken() + '\n',
+		encoding: 'utf8',
+	});
+	if (result.error) throw result.error;
+	if (result.status !== 0) throw new Error(`cleanupOldEmbeddings failed (curl exit ${result.status}): ${String(result.stdout || '').replace(/\s+/g, ' ').slice(0, 500)} ${String(result.stderr || '').replace(/\s+/g, ' ').slice(0, 300)}`);
+	console.log(result.stdout);
 };
 
 const setUpCors = (): void => {
@@ -485,8 +518,8 @@ const COMMANDS: { name: string; description: string }[] = [
 	{ name: 'gcloud-restore', description: 'Import latest backup into firestore' },
 	{ name: 'gsutil-rsync-uploads', description: 'Sync uploads from prod to dev storage' },
 	{ name: 'configure-qdrant', description: 'Set up qdrant collections and indices' },
-	{ name: 'reindex-card-embeddings', description: 'Trigger background reindexing of card embeddings' },
-	{ name: 'cleanup-old-embeddings', description: 'Trigger background cleanup of old embeddings' },
+	{ name: 'reindex-card-embeddings', description: 'Reindex card embeddings, page by page (needs gcloud signed in as a project owner)' },
+	{ name: 'cleanup-old-embeddings', description: 'Delete old embedding versions (VERSIONS_TO_DELETE; needs gcloud signed in as a project owner)' },
 	{ name: 'set-up-cors', description: 'Set CORS config on storage buckets' },
 	{ name: 'firebase-delete-firestore-if-safe', description: 'Delete all firestore data (with safety prompt)' },
 	{ name: 'warn-maintenance', description: 'Print maintenance task reminder' },

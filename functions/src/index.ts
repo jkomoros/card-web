@@ -100,7 +100,17 @@ reindexCardEmbeddingsApp.post('/', async(req, res) => {
 	}
 });
 
+//Both embedding admin endpoints are PRIVATE (#807): Cloud Run's invoker IAM
+//refuses any request without a Google identity token of a principal holding
+//run.invoker (the project's owners) before this code runs, so a stranger can
+//neither run up OpenAI and Qdrant costs nor delete every embedding. The only
+//callers are tools/cli.ts's reindex and cleanup steps, which send
+//`gcloud auth print-identity-token`. firebase-tools applies 'private' on
+//update too, replacing the allUsers binding these had since they were made.
+const ADMIN_ENDPOINT_INVOKER = 'private';
+
 export const reindexCardEmbeddings = onRequest({
+	invoker: ADMIN_ENDPOINT_INVOKER,
 	memory: '1GiB',
 	timeoutSeconds: 3600
 }, reindexCardEmbeddingsApp);
@@ -121,6 +131,7 @@ cleanupOldEmbeddingsApp.post('/', async(req, res) => {
 });
 
 export const cleanupOldEmbeddings = onRequest({
+	invoker: ADMIN_ENDPOINT_INVOKER,
 	memory: '1GiB',
 	timeoutSeconds: 3600
 }, cleanupOldEmbeddingsApp);

@@ -8,7 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
-import { exec, spawnSync, spawn } from 'child_process';
+import { exec, spawnSync } from 'child_process';
 
 //The firebase CLI every tool here runs: the version pinned in package.json's
 //devDependencies, never whatever `firebase` is first on the PATH. On the
@@ -167,10 +167,3 @@ export const runSync = (cmd: string, args: string[]): void => {
 	if (result.status !== 0) throw new Error(`Command failed with exit code ${result.status}`);
 };
 
-export const runBackground = (cmd: string, args: string[]): void => {
-	const child = spawn(cmd, args, {
-		stdio: 'ignore',
-		detached: true
-	});
-	child.unref();
-};
