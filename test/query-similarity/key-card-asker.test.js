@@ -15,6 +15,13 @@
 //disableNetConnect: a request the mock does not match FAILS rather than
 //reaching a deployed project. (A first draft stubbed globalThis.fetch and
 //its requests went to the live endpoint.)
+//
+//NEEDS QDRANT_ENABLED in the generated config: with it off (CI builds from
+//config.SAMPLE.json-shaped config with no qdrant credentials) similarity.ts
+//never calls the callable at all, so there is nothing to drive and the suite
+//skips, saying so. It runs wherever the config enables Qdrant (a local
+//`npm test` with config.SECRET.json). The reducer half of this rule is
+//tested unconditionally in test.js.
 
 import assert from 'assert';
 import {JSDOM} from 'jsdom';
@@ -45,7 +52,12 @@ describe('a key card\'s similarity answer belongs to its asker (#796)', () => {
 	let similarity;
 	let patch;
 
-	before(async () => {
+	before(async function() {
+		const {QDRANT_ENABLED} = await import('../../lib/src/config.GENERATED.SECRET.js');
+		if (!QDRANT_ENABLED) {
+			console.log('    (skipped: QDRANT_ENABLED is false in this build\'s generated config, so similarity.ts makes no calls to drive)');
+			this.skip();
+		}
 		setGlobalDispatcher(agent);
 		//The answers, in order: the first is slow, so permissions can change
 		//while it is in flight.
@@ -77,6 +89,7 @@ describe('a key card\'s similarity answer belongs to its asker (#796)', () => {
 	});
 
 	after(async () => {
+		//Runs even when before() skipped.
 		setGlobalDispatcher(originalDispatcher);
 		await agent.close();
 		dom.window.close();
