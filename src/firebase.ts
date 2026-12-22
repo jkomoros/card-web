@@ -151,6 +151,11 @@ export const db = initializeFirestore(firebaseApp, {
 	})
 });
 
+//The options the app was initialized with (after the emulator override), for
+//the connector key (src/connector-key.ts), which must name the same project
+//and API key the app itself talks to.
+export const firebaseAppOptions = () => firebaseApp.options;
+
 export const auth = getAuth(firebaseApp);
 export const functions = getFunctions(firebaseApp, FIREBASE_REGION);
 export const storage = getStorage(firebaseApp);

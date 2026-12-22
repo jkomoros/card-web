@@ -19,6 +19,14 @@ export const PAGE_COMMENT = 'comment';
 export const PAGE_MAINTENANCE = 'maintenance';
 export const PAGE_PERMISSIONS = 'permissions';
 export const PAGE_CHAT = 'chat';
+//The export tool's browser login (connect-view.ts).
+export const PAGE_CONNECT = 'connect';
+//The export tool's door to it (tools/build-connect-shell.cjs): the URL the CLI
+//opens, which a browser still on a previous deploy's service worker fetches
+//from the network. The router treats it as PAGE_CONNECT and leaves the
+//address alone, so a reload (a redirect sign-in returning, F5) comes back
+//through the door rather than to an old precached app with no /connect.
+export const PAGE_CONNECT_DOOR = 'connect.html';
 export const PAGE_404 = 'view404';
 
 //THE PAGES THE ROUTER WILL ACTUALLY LOAD, as a set, so a surface that lets
@@ -33,6 +41,7 @@ export const APP_PAGE_NAMES : ReadonlySet<string> = new Set([
 	PAGE_MAINTENANCE,
 	PAGE_PERMISSIONS,
 	PAGE_CHAT,
+	PAGE_CONNECT,
 ]);
 
 import {
@@ -369,7 +378,7 @@ const loadPage = (pathname : string, query : string) : ThunkSomeAction => (dispa
 	//pathname is the whole path minus starting '/', like 'c/VIEW_ID'
 	const pieces = pathname.split('/');
 
-	let page = pieces[0];
+	let page = pieces[0] === PAGE_CONNECT_DOOR ? PAGE_CONNECT : pieces[0];
 	let pageExtra = pieces.length < 2 ? '' : pieces.slice(1).join('/');
 
 	if (query) pageExtra += query;
@@ -397,6 +406,9 @@ const loadPage = (pathname : string, query : string) : ThunkSomeAction => (dispa
 		break;
 	case PAGE_CHAT:
 		import('../components/chat-view.js');
+		break;
+	case PAGE_CONNECT:
+		import('../components/connect-view.js');
 		break;
 	default:
 		page = PAGE_404;

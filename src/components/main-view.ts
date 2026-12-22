@@ -100,6 +100,7 @@ import {
 	PAGE_MAINTENANCE,
 	PAGE_404,
 	PAGE_PERMISSIONS,
+	PAGE_CONNECT,
 	PAGE_CHAT
 } from '../actions/app.js';
 
@@ -417,6 +418,7 @@ class MainView extends connect(store)(PageViewElement) {
 				<maintenance-view class='page' ?active="${this._page === PAGE_MAINTENANCE}"></maintenance-view>
 				<permissions-view class='page' ?active="${this._page === PAGE_PERMISSIONS}"></permissions-view>
 				<chat-view class='page' ?active="${this._page === PAGE_CHAT}"></chat-view>
+				<connect-view class='page' ?active="${this._page === PAGE_CONNECT}"></connect-view>
 				<div id='may-view-warning'>
 					<div ?hidden=${!this._userPermissionsFinal}> 
 						<h2>Log in required</h2>

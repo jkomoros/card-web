@@ -61,6 +61,12 @@ export const corpusMayServe = (
 //UNDERNEATH the overlay — navigating cards or selecting one on the bare arrow
 //and Space bindings, and starting an edit or creating a card on Cmd-E/Cmd-M,
 //in a tab whose store had already been purged.
+//
+//One deliberate drift: on /connect the gate skips its overlay (the export
+//tool's approval page needs only Auth), but these statuses still suppress
+//shortcuts there. That is the safe side: the store underneath is fenced or
+//purged all the same. The cost is that Escape, which dialogs register as a
+//shortcut, does not close a dialog on /connect in such a tab; its buttons do.
 export const CORPUS_STATUS_BLOCKS_INTERACTION : ReadonlySet<string> = new Set([
 	'checking', 'contended', 'inactive', 'takeover', 'unsupported', 'ownership-error', 'degraded'
 ]);

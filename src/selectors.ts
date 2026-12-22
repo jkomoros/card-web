@@ -598,7 +598,9 @@ export const selectActiveCardEnriched = createSelector(
 	(card, concepts, synonyms) : ProcessedCard | null => card ? enrichCardWithConcepts(card, concepts, synonyms) : null
 );
 
-//True when the ownership gate is showing its modal overlay. Keyboard shortcuts
+//True when the corpus is in a status the ownership gate blocks: its modal
+//overlay is showing, except on /connect, where the overlay is skipped but
+//this still holds (see CORPUS_STATUS_BLOCKS_INTERACTION). Keyboard shortcuts
 //must be suppressed then: `inert` does not stop document-level keydown
 //listeners, so the bare-key bindings (arrows, Space) and the modified ones
 //(Cmd-E, Cmd-F, Cmd-Enter, Cmd-M) all still fired behind the overlay — worst

@@ -11,6 +11,7 @@ import { APP_TITLE } from '../config.GENERATED.SECRET.js';
 
 // This element is connected to the Redux store.
 import { store } from '../store.js';
+import {takeIntendedExit} from '../intended-exit.js';
 
 import {
 	dismissPersistentError,
@@ -177,7 +178,12 @@ class CardWebApp extends connect(store)(LitElement) {
 	private _currentUnsafeExitReason = () => this._unsafeExitReason ||
 		(inFlightMutationCount() > 0 ? 'wait for the current change to finish' : '');
 	private _beforeUnloadHandler = (event : BeforeUnloadEvent) => {
+		//Taken first, so it is spent on this exit whether or not it matters.
+		const intended = takeIntendedExit();
 		if (!this._currentUnsafeExitReason()) return;
+		//An exit the person asked for (src/intended-exit.ts), unless an
+		//editor is open: no exit overrides an open draft.
+		if (intended && !this._editorOpen) return;
 		event.preventDefault();
 		event.returnValue = '';
 	};

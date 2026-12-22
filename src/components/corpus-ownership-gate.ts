@@ -3,10 +3,11 @@ import {customElement, state} from 'lit/decorators.js';
 import {connect} from 'pwa-helpers/connect-mixin.js';
 
 import {store} from '../store.js';
-import {selectCorpusStatus, selectCorpusStatusMessage} from '../selectors.js';
+import {selectCorpusStatus, selectCorpusStatusMessage, selectPage} from '../selectors.js';
 import {CorpusStatus, State} from '../types.js';
 import {CORPUS_STATUS_BLOCKS_INTERACTION} from '../corpus-readiness.js';
 import {takeOverOwnership} from '../corpus-bridge.js';
+import {PAGE_CONNECT} from '../actions/app.js';
 
 const BLOCKING = CORPUS_STATUS_BLOCKS_INTERACTION;
 
@@ -21,6 +22,7 @@ class CorpusOwnershipGate extends connect(store)(LitElement) {
 	@state() _message = '';
 	@state() _checkingRevealed = false;
 	@state() _resetting = false;
+	@state() _page = '';
 	private _checkingRevealTimer = 0;
 	private _wasOpen = false;
 	private _returnFocus : HTMLElement | null = null;
@@ -234,6 +236,16 @@ class CorpusOwnershipGate extends connect(store)(LitElement) {
 
 	_shouldBlock() : boolean {
 		if (!BLOCKING.has(this._status)) return false;
+		//The export tool's approval page (/connect) reads only the Auth
+		//credential and posts it to the tool on loopback: it needs neither the
+		//corpus nor this tab's ownership of it. The people it is for usually
+		//have Compendium open already, so blocking it here sent them to save in
+		//another tab while the tool's login window ran out — and its only
+		//button, 'Use this tab', would take the corpus away from the tab that
+		//has the saves. The bridge is untouched: this tab stays fenced (and, once
+		//contended, network-inert) underneath; only the overlay is skipped.
+		//Keyboard shortcuts stay suppressed (CORPUS_STATUS_BLOCKS_INTERACTION).
+		if (this._page === PAGE_CONNECT) return false;
 		//'checking' resolves within one task on the single-tab happy path;
 		//only reveal the overlay if it is still unresolved after the grace.
 		if (this._status === 'checking' && !this._checkingRevealed) return false;
@@ -243,6 +255,7 @@ class CorpusOwnershipGate extends connect(store)(LitElement) {
 	override stateChanged(state : State) {
 		this._status = selectCorpusStatus(state);
 		this._message = selectCorpusStatusMessage(state);
+		this._page = selectPage(state);
 		if (this._status === 'checking') {
 			if (!this._checkingRevealTimer && !this._checkingRevealed) {
 				this._checkingRevealTimer = window.setTimeout(() => {

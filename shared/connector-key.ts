@@ -1,10 +1,12 @@
-//The connector key: one pasteable string that lets an export tool read the
-//cards a user's own account can see, without an admin credential.
+//The connector key: the wire format of the credential that lets an export
+//tool read the cards a user's own account can see, without an admin
+//credential.
 //
 //Format: `cwk1.` + base64url(JSON.stringify(payload)), no padding, with the
-//payload's keys in the order of ConnectorKeyPayload below. The key is minted
-//by the in-app "Connect an export tool" dialog and consumed by
-//tools/export (card-web-export). Both sides import this module, so it must
+//payload's keys in the order of ConnectorKeyPayload below. card-web's /connect
+//page encodes it and posts it straight to the export tool on 127.0.0.1; it is
+//never shown to anyone to copy (docs/export-tool-login.md). tools/export
+//(card-web-export) decodes it. Both sides import this module, so it must
 //stay dependency-free and run unchanged in Node 20 and the browser.
 //
 //The key carries a Firebase refresh token: it is a credential. Never log it.
