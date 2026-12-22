@@ -85,16 +85,17 @@ export const CARD_VISIBILITY_FIELD_MASK = ['published', 'author', 'permissions']
 //permissions composed from config (all / anonymous / signed-in / domain).
 //The functions have no copy of that config; a deployment that grants
 //viewUnpublished to every signed-in user would see its unpublished cards
-//filtered out of query results here for a non-admin caller with remoteAI —
+//filtered out of similarity results (similarCards, similarCardsForQuery,
+//semanticSort) for a caller without a privileged permissions document —
 //fewer results than they could read, never more.
 //
 //The one input it does NOT fail closed on is the rule's userMayViewApp(): a
-//caller with remoteAI but no viewApp would get published neighbours the Rules
-//would refuse them. viewApp is a default user-type permission (it lets anyone
-//read published cards before signing in; config.SAMPLE.json grants it to
-//all), so only a deployment that withholds it from a remoteAI user is
-//affected, and only for PUBLISHED cards. Noted, not guarded: the functions
-//have no copy of the user-type config to check it against.
+//caller without viewApp still gets PUBLISHED cards the Rules would refuse
+//them. similarCards and semanticSort take any caller, anonymous included, so
+//a deployment that withholds viewApp from anonymous users (config.SAMPLE.json
+//grants it to all) exposes published card ids and their neighbours to
+//anyone. Noted, not guarded: the functions have no copy of the user-type
+//config to check it against.
 export const PERMISSIONS_THAT_VIEW_ALL_UNPUBLISHED = ['admin', 'edit', 'editCard', 'viewUnpublished'] as const;
 
 export const permissionsViewAllUnpublished = (permissions : Record<string, unknown> | null | undefined) : boolean => {
@@ -113,6 +114,52 @@ export const cardVisibleToViewer = (card : CardVisibilityFields | null | undefin
 		if (Array.isArray(editors) && editors.includes(uid)) return true;
 	}
 	return false;
+};
+
+//WHO IS ASKING, as the similarity callables see it: the caller's uid ('' for
+//a caller with no auth) and their permissions document (null without one).
+export type SimilarityViewer = {
+	uid : string,
+	permissions : Record<string, unknown> | null
+};
+
+//Reads the visibility fields of the named cards. A card absent from the
+//result (deleted, never existed) is not visible. The functions implement it
+//as one field-masked getAll; tests pass a fake.
+export type CardVisibilityReader = (cardIDs : string[]) => Promise<Map<string, CardVisibilityFields>>;
+
+//May this viewer read this one card? The source-card gate of similarCards
+//(#796): without it, a caller could name an unpublished card and learn which
+//readable cards sit near it — what it is about — and, from the error codes,
+//that it exists and when it was last edited.
+export const viewerMayReadCard = async (viewer : SimilarityViewer, cardID : string, read : CardVisibilityReader) : Promise<boolean> => {
+	if (permissionsViewAllUnpublished(viewer.permissions)) return true;
+	if (!cardID) return false;
+	const cards = await read([cardID]);
+	return cardVisibleToViewer(cards.get(cardID), viewer.uid);
+};
+
+//Which of these card ids may the viewer read? null means "all of them" (a
+//viewer who may read every unpublished card, who costs no read). Anyone else
+//pays one masked read per distinct id; an id whose card is gone is not
+//readable.
+export const cardIDsVisibleToViewer = async (cardIDs : readonly string[], viewer : SimilarityViewer, read : CardVisibilityReader) : Promise<Set<string> | null> => {
+	if (permissionsViewAllUnpublished(viewer.permissions)) return null;
+	const ids = [...new Set(cardIDs.filter(cardID => cardID))];
+	if (!ids.length) return new Set();
+	const cards = await read(ids);
+	return new Set(ids.filter(cardID => cardVisibleToViewer(cards.get(cardID), viewer.uid)));
+};
+
+//THE ONE RESULT FILTER both similarity callables apply (similarCards #796,
+//similarCardsForQuery #685): drop every neighbour the viewer may not read
+//under the cards read rule, keeping order and scores. A viewer who may read
+//every unpublished card keeps everything (points whose card no longer exists
+//included: the client never shows a card it does not hold).
+export const filterSimilarityToViewer = async <T extends readonly [string, number]>(points : readonly T[], viewer : SimilarityViewer, read : CardVisibilityReader) : Promise<T[]> => {
+	const visible = await cardIDsVisibleToViewer(points.map(point => point[0]), viewer, read);
+	if (!visible) return [...points];
+	return points.filter(point => visible.has(point[0]));
 };
 
 //THE CLIENT CACHE KEY. Query results ride in the same similarity map as a key

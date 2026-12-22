@@ -21,11 +21,14 @@ import {
 import {
 	CARD_VISIBILITY_FIELD_MASK,
 	CardVisibilityFields,
+	CardVisibilityReader,
 	QUERY_SIMILARITY_RESULT_LIMIT,
-	cardVisibleToViewer,
+	SimilarityViewer,
+	cardIDsVisibleToViewer,
 	escapeQueryForCardBody,
-	permissionsViewAllUnpublished,
-	validateQuerySimilarityRequest
+	filterSimilarityToViewer,
+	validateQuerySimilarityRequest,
+	viewerMayReadCard
 } from '../../shared/query-similarity.js';
 
 import {
@@ -85,7 +88,8 @@ import {
 } from 'firebase-functions/v2/firestore';
 
 import {
-	CallableRequest
+	CallableRequest,
+	HttpsError
 } from 'firebase-functions/v2/https';
 
 import { createRequire } from 'module';
@@ -690,14 +694,19 @@ const calculateScore = (
 	const card = originalOrder[cardIndex];
 	const cardVector = vectors[card];
   
+	//A neighbour with no vector (no embedding, or not readable by the caller
+	//— see semanticSort) contributes nothing. It used to be passed to
+	//cosineSimilarity as undefined and throw, so a vectorless card followed
+	//by one with a vector failed the whole call — and the failure itself said
+	//which of the ids had embeddings.
 	let similarityScore = 0;
 	if (insertIndex > 0) {
-		const prevCard = newOrder[insertIndex - 1];
-		similarityScore += cosineSimilarity(cardVector, vectors[prevCard]);
+		const prevVector = vectors[newOrder[insertIndex - 1]];
+		if (prevVector) similarityScore += cosineSimilarity(cardVector, prevVector);
 	}
 	if (insertIndex < newOrder.length) {
-		const nextCard = newOrder[insertIndex];
-		similarityScore += cosineSimilarity(cardVector, vectors[nextCard]);
+		const nextVector = vectors[newOrder[insertIndex]];
+		if (nextVector) similarityScore += cosineSimilarity(cardVector, nextVector);
 	}
   
 	const positionScore = Math.abs(cardIndex - insertIndex);
@@ -705,17 +714,55 @@ const calculateScore = (
 	return similarityScore - POSITION_WEIGHT * positionScore;
 };
 
+//The I/O half of the similarity visibility check (shared/query-similarity.ts
+//holds the decisions): one field-masked getAll for the named cards.
+const readCardVisibility : CardVisibilityReader = async (cardIDs) => {
+	const result = new Map<CardID, CardVisibilityFields>();
+	if (!cardIDs.length) return result;
+	const refs = cardIDs.map(cardID => db.collection(CARDS_COLLECTION).doc(cardID));
+	const snapshots = await db.getAll(...refs, {fieldMask: [...CARD_VISIBILITY_FIELD_MASK]});
+	for (const snapshot of snapshots) {
+		if (snapshot.exists) result.set(snapshot.id, snapshot.data() as CardVisibilityFields);
+	}
+	return result;
+};
+
+const similarityViewer = async (uid : string | undefined) : Promise<SimilarityViewer> => ({
+	uid: uid || '',
+	permissions: uid ? (await userPermissions(uid)) as Record<string, unknown> | null : null
+});
+
+//Card ids (and slugs) are [a-zA-Z0-9_-]. Anything else cannot name a card,
+//and a '/' would make doc() throw — an internal error rather than an answer.
+const LEGAL_CARD_ID = /^[a-zA-Z0-9_-]+$/;
+
+//Reorders the given cards so that similar ones sit together (the bulk-import
+//dialog's export order).
+//
+//VISIBILITY (#796): it takes any caller and any ids, and an embedding places
+//a card next to what it is about — so a card the caller may not read is
+//treated exactly as a card with no embedding (left where it falls, compared
+//with nothing). Otherwise naming an unpublished id would say what it is
+//about, and whether it exists, as similarCards' source gate refuses to.
 export const semanticSort = async (request: CallableRequest<SemanticSortRequestData>): Promise<SemanticSortResponseData> => {
-	const originalOrder = [...request.data.cards];
 	if (!EMBEDDING_STORE) {
 		throw new Error('No embedding store');
 	}
+	const cards : unknown = request.data?.cards;
+	if (!Array.isArray(cards) || !cards.every(cardID => typeof cardID === 'string' && LEGAL_CARD_ID.test(cardID))) {
+		throw new HttpsError('invalid-argument', 'cards must be a list of card ids');
+	}
+	const originalOrder : CardID[] = [...cards];
 
 	if (originalOrder.length < 2) return { cards: originalOrder, swaps: 0 };
 
 	if (originalOrder.length > MAXIMUM_SEMANTIC_SORT_CARDS) throw new Error(`Too many cards: ${originalOrder.length}`);
 
-	const vectors = await EMBEDDING_STORE.getExistingPointsVectors(originalOrder);
+	const [allVectors, visible] = await Promise.all([
+		EMBEDDING_STORE.getExistingPointsVectors(originalOrder),
+		similarityViewer(request.auth?.uid).then(viewer => cardIDsVisibleToViewer(originalOrder, viewer, readCardVisibility))
+	]);
+	const vectors : Record<CardID, EmbeddingVector> = visible ? Object.fromEntries(Object.entries(allVectors).filter(([cardID]) => visible.has(cardID))) : allVectors;
 
 	const newOrder: CardID[] = [];
 	let swaps = 0;
@@ -759,11 +806,42 @@ export const semanticSort = async (request: CallableRequest<SemanticSortRequestD
 //extremely accurate.
 const LAST_UPDATED_EPISLON = 500;
 
+//Cards similar to a key card: a published card's similar-cards block, the
+//similar-cards filter, and (with live content) the editor's.
+//
+//WHO MAY CALL: anyone for a stored embedding — readers visiting a published
+//card included. Handing live content (data.card) pays for an embedding call,
+//so that needs AI permission.
+//
+//WHAT IT RETURNS (#796): only cards the caller may read, by the same filter
+//similarCardsForQuery applies (filterSimilarityToViewer). Qdrant holds an
+//embedding for every card, published or not, so unfiltered this handed any
+//caller the ids and scores of unpublished neighbours. For the stored
+//embedding the SOURCE card must be readable too, checked before anything
+//about its point is reported: otherwise naming an unpublished id would tell
+//a reader which published cards are near it (what it is about), and the
+//error codes would say it exists and when it was edited. A caller who cannot
+//read it is told exactly what a caller naming a missing card is.
+//
+//COST: a caller who may read every unpublished card pays nothing extra.
+//Anyone else pays one masked read for the source card (either path) and one
+//per distinct neighbour, at most DEFAULT_SIMLIAR_POINTS_LIMIT (500), per call — the
+//trade-off #796 weighed against storing `published` in Qdrant.
 export const similarCards = async (request : CallableRequest<SimilarCardsRequestData>) : Promise<SimilarCardsResponseData> => {
 	const data = request.data;
 	if (!EMBEDDING_STORE) {
 		throw new Error('No embedding store');
 	}
+
+	if (!data || typeof data.card_id !== 'string' || !LEGAL_CARD_ID.test(data.card_id)) {
+		return {
+			success: false,
+			code: 'unknown',
+			error: 'card_id must be a card id'
+		};
+	}
+
+	const viewer = await similarityViewer(request.auth?.uid);
 
 	let vector : EmbeddingVector | null = null;
 
@@ -792,9 +870,15 @@ export const similarCards = async (request : CallableRequest<SimilarCardsRequest
 		vector = embedding.vector;
 
 	} else {
-		//We'll use the embeddeding that is already stored.
-		const point = await EMBEDDING_STORE.getExistingPoint(data.card_id, {includeVector: true, includePayload: ['last_updated']});
-		if (!point) {
+		//We'll use the embeddeding that is already stored. The visibility read
+		//runs alongside the point fetch, but is ANSWERED first: nothing about
+		//the point (missing, stale, its timestamp) may reach a caller who may
+		//not read the card.
+		const [point, mayRead] = await Promise.all([
+			EMBEDDING_STORE.getExistingPoint(data.card_id, {includeVector: true, includePayload: ['last_updated']}),
+			viewerMayReadCard(viewer, data.card_id, readCardVisibility)
+		]);
+		if (!point || !mayRead) {
 			return {
 				success: false,
 				code: 'no-embedding',
@@ -842,11 +926,17 @@ export const similarCards = async (request : CallableRequest<SimilarCardsRequest
 		};
 	}
 
-	const points = await EMBEDDING_STORE.similarPoints(data.card_id, vector);
+	//The source is excluded from its own neighbours only when the caller may
+	//read it. Excluding an unreadable id would shift the window by one when
+	//it is among the neighbours — on the live-content path (no source gate:
+	//the content is the caller's own) an oracle for "is unpublished card X
+	//near this text". Left in, the filter drops it like any other.
+	const sourceReadable = data.card ? await viewerMayReadCard(viewer, data.card_id, readCardVisibility) : true;
+	const points = await EMBEDDING_STORE.similarPoints(sourceReadable ? data.card_id : null, vector);
 
 	return {
 		success: true,
-		cards:points
+		cards: await filterSimilarityToViewer(points, viewer, readCardVisibility)
 	};
 };
 
@@ -857,12 +947,11 @@ export const similarCards = async (request : CallableRequest<SimilarCardsRequest
 //same gate similarCards applies when it is handed live card content — both
 //pay for an embedding call, which a stored-vector lookup does not.
 //
-//WHAT IT RETURNS: only cards the caller may read under the cards read rule.
-//similarCards does not filter (it returns ids and scores straight from
-//Qdrant, unpublished included — #796); this callable is reachable with any
-//text, so it is the one that must not be a probe for what unpublished cards
-//are about. A caller who may read every unpublished card skips the check;
-//anyone else pays one masked document read per neighbour, at most
+//WHAT IT RETURNS: only cards the caller may read under the cards read rule,
+//by the same filter as similarCards (filterSimilarityToViewer): this callable
+//is reachable with any text, so it must not be a probe for what unpublished
+//cards are about. A caller who may read every unpublished card skips the
+//check; anyone else pays one masked document read per neighbour, at most
 //QUERY_SIMILARITY_RESULT_LIMIT. A point whose card no longer exists is dropped
 //by the same read.
 export const similarCardsForQuery = async (request : CallableRequest<SimilarCardsForQueryRequestData>) : Promise<SimilarCardsForQueryResponseData> => {
@@ -910,26 +999,8 @@ export const similarCardsForQuery = async (request : CallableRequest<SimilarCard
 	const embedding = await embeddingForContent(content);
 	const points = await EMBEDDING_STORE.similarPoints(null, embedding.vector, QUERY_SIMILARITY_RESULT_LIMIT);
 
-	const permissions = await userPermissions(uid);
-	if (permissionsViewAllUnpublished(permissions as Record<string, unknown> | null)) {
-		return {
-			success: true,
-			cards: points
-		};
-	}
-
-	const ids = points.map(([cardID]) => cardID).filter(cardID => cardID);
-	if (!ids.length) return {success: true, cards: []};
-	const refs = ids.map(cardID => db.collection(CARDS_COLLECTION).doc(cardID));
-	const snapshots = await db.getAll(...refs, {fieldMask: [...CARD_VISIBILITY_FIELD_MASK]});
-	const visible = new Set<CardID>();
-	for (const snapshot of snapshots) {
-		if (!snapshot.exists) continue;
-		if (cardVisibleToViewer(snapshot.data() as CardVisibilityFields, uid)) visible.add(snapshot.id);
-	}
-
 	return {
 		success: true,
-		cards: points.filter(([cardID]) => visible.has(cardID))
+		cards: await filterSimilarityToViewer(points, await similarityViewer(uid), readCardVisibility)
 	};
 };

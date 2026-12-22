@@ -180,12 +180,40 @@ const editingCardVersion = (card : Card) : number => {
 //`firebase-emulator` localStorage flag the harness sets.
 const similarityUnavailable = Boolean(EMULATOR_TARGET);
 
+//WHO IS ASKING, as a number the retry coordinator can version by. Every
+//answer depends on the asker (which cards they may read, for key cards since
+//#796; for a query, also permission to ask at all), and the reducer drops
+//cached answers when permissions change — but an answer
+//already IN FLIGHT would otherwise land after that drop and be cached for the
+//new asker, and a re-ask would coalesce into it (#685 review). Any change of
+//the permissions object or the uid is a new epoch: the new ask supersedes the
+//old chain, and an old chain that lands anyway is discarded unsettled.
+const askerEpoch = createAskerEpoch();
+const currentAskerEpoch = (state : State) : number => askerEpoch(
+	state.user ? state.user.userPermissions : undefined,
+	state.user && state.user.user ? state.user.user.uid : ''
+);
+
 const fetchSimilarCards = (cardID : CardID, lastUpdated : MillisecondsSinceEpoch, dispatch : (action : unknown) => unknown) => {
 	let consecutiveTransportErrors = 0;
 	if (similarityUnavailable) {
 		dispatch({type: UPDATE_CARD_SIMILARITY, card_id: cardID, similarity: {}});
 		return;
 	}
+	//The answer is the asker's (#796): one that lands after permissions
+	//changed was filtered for someone else, and the reducer already dropped
+	//this card's entry at the change, so cache nothing and ask again for the
+	//current asker — deferred a task, because the coordinator removes this
+	//run's entry only once it settles. Returns whether it settled.
+	const epoch = currentAskerEpoch(store.getState() as State);
+	const settle = (similarity : Record<CardID, number>) : boolean => {
+		if (currentAskerEpoch(store.getState() as State) !== epoch) {
+			setTimeout(() => fetchSimilarCardsIfEnabled(cardID), 0);
+			return false;
+		}
+		dispatch({type: UPDATE_CARD_SIMILARITY, card_id: cardID, similarity});
+		return true;
+	};
 	retryCoordinator.request(cardID, lastUpdated, async (_, isCurrent) : Promise<SimilarityRetryOutcome> => {
 		let result : SimilarCardsResponseData;
 		try {
@@ -201,8 +229,7 @@ const fetchSimilarCards = (cardID : CardID, lastUpdated : MillisecondsSinceEpoch
 			if (!isCurrent()) return 'done';
 			//Settle preview consumers now, but remember this was transport—not a
 			//semantic empty result—so online recovery can demand it again.
-			transportFailedVersions.set(cardID, lastUpdated);
-			dispatch({type: UPDATE_CARD_SIMILARITY, card_id: cardID, similarity: {}});
+			if (settle({})) transportFailedVersions.set(cardID, lastUpdated);
 			return 'done';
 		}
 		if (!isCurrent()) return 'done';
@@ -212,21 +239,12 @@ const fetchSimilarCards = (cardID : CardID, lastUpdated : MillisecondsSinceEpoch
 				return 'retry';
 			}
 			console.warn(`similarCards failed: ${result.code}: ${result.error}`);
-			dispatch({
-				type: UPDATE_CARD_SIMILARITY,
-				card_id: cardID,
-				//Signal that it failed but still did get a response, so the results are now final.
-				similarity: {}
-			});
+			//Signal that it failed but still did get a response, so the results are now final.
+			settle({});
 			return 'done';
 		}
 
-		dispatch({
-			type: UPDATE_CARD_SIMILARITY,
-			card_id: cardID,
-			similarity: Object.fromEntries(result.cards)
-		});
-		transportFailedVersions.delete(cardID);
+		if (settle(Object.fromEntries(result.cards))) transportFailedVersions.delete(cardID);
 		return 'done';
 	});
 };
@@ -240,19 +258,6 @@ const similarCardsForQueryCallable = httpsCallable<SimilarCardsForQueryRequestDa
 //find dialog left saying "loading" forever is worse than an empty result.
 //Transport failures retry a few times through the same coordinator as key
 //cards; a refused or invalid query does not.
-//WHO IS ASKING, as a number the retry coordinator can version by. The answer
-//depends on the asker (permission to ask at all; which cards they may read),
-//and the reducer drops cached answers when permissions change — but an answer
-//already IN FLIGHT would otherwise land after that drop and be cached for the
-//new asker, and a re-ask would coalesce into it (#685 review). Any change of
-//the permissions object or the uid is a new epoch: the new ask supersedes the
-//old chain, and an old chain that lands anyway is discarded unsettled.
-const askerEpoch = createAskerEpoch();
-const currentAskerEpoch = (state : State) : number => askerEpoch(
-	state.user ? state.user.userPermissions : undefined,
-	state.user && state.user.user ? state.user.user.uid : ''
-);
-
 const fetchQuerySimilarity = (key : string, dispatch : (action : unknown) => unknown) => {
 	const epoch = currentAskerEpoch(store.getState() as State);
 	const settle = (similarity : Record<CardID, number>) => {

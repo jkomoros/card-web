@@ -46,10 +46,6 @@ import {
 } from '../types.js';
 
 import {
-	isQuerySimilarityKey
-} from '../../shared/query-similarity.js';
-
-import {
 	TypedObject
 } from '../../shared/typed_object.js';
 
@@ -97,12 +93,13 @@ const pruneCardSimilarityByIDs = (similarity : CardSimilarityMap, changedIDs : C
 	return result;
 };
 
-const dropQuerySimilarity = (state : DataState) : DataState => {
-	const keys = Object.keys(state.cardSimilarity).filter(isQuerySimilarityKey);
-	if (!keys.length) return state;
-	const cardSimilarity = {...state.cardSimilarity};
-	for (const key of keys) delete cardSimilarity[key];
-	return {...state, cardSimilarity};
+//Every similarity answer depends on WHO asked: both callables return only
+//cards the caller may read (#685, #796), and a query also needs AI
+//permission. Nothing to drop returns the state as is, so no subscription
+//re-keys.
+const dropAskerSimilarity = (state : DataState) : DataState => {
+	if (!Object.keys(state.cardSimilarity).length) return state;
+	return {...state, cardSimilarity: {}};
 };
 
 const pruneCardSimilarity = (similarity : CardSimilarityMap, changedCards : Cards) : CardSimilarityMap =>
@@ -421,14 +418,16 @@ const app = (state: DataState = INITIAL_STATE, action : SomeAction) : DataState 
 			cardSimilarity: boundedCardSimilarity(state.cardSimilarity, action.card_id, action.similarity)
 		};
 	case UPDATE_USER_PERMISSIONS:
-		//A query's neighbours (#685) depend on WHO asked: the callable needs
-		//AI permission and returns only cards the caller may read, and a
-		//signed-out or not-yet-permitted asker is settled with an empty
-		//answer. Permissions arrive (and change, and clear on sign-out)
-		//through this action, so every cached query answer is from a
-		//different asker after it. Key cards' entries do not depend on the
-		//asker and stay.
-		return dropQuerySimilarity(state);
+		//Neighbours depend on WHO asked: both callables return only cards the
+		//caller may read (a key card's since #796, a query's since #685), and
+		//a signed-out or not-yet-permitted asker of a query is settled with
+		//an empty answer. Permissions arrive (and change, and clear on
+		//sign-out) through this action, so every cached answer is from a
+		//different asker after it — a reader's filtered answer kept past
+		//sign-in would hide an editor's unpublished neighbours until the card
+		//next changed. src/actions/similarity.ts discards answers still in
+		//flight across the change by the same token (the asker epoch).
+		return dropAskerSimilarity(state);
 	case UPDATE_WORKER_IDF:
 		return {
 			...state,

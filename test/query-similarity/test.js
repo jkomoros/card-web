@@ -319,19 +319,133 @@ describe('search by meaning: reopening the find dialog (#685 review)', () => {
 	});
 });
 
-describe('search by meaning: a cached answer belongs to its asker (#685)', () => {
-	it('drops every query answer, and only those, when permissions arrive or change', async () => {
+describe('similarity: both callables apply the shared filter (#796)', () => {
+	//The callables are not loaded here (see the header), so a source pin
+	//keeps them composing the shared decisions tested above: comment-stripped
+	//text of each exported function, cut at the next top-level export.
+	const functionBody = async (name) => {
+		const {readFile} = await import('fs/promises');
+		const source = (await readFile(new URL('../../functions/src/embeddings.ts', import.meta.url), 'utf8')).replace(/^\s*\/\/.*$/gm, '');
+		const start = source.indexOf(`export const ${name} = async`);
+		assert.ok(start >= 0, name);
+		const end = source.indexOf('\nexport ', start + 1);
+		return source.slice(start, end < 0 ? undefined : end);
+	};
+
+	it('similarCards filters its neighbours and gates its source card', async () => {
+		const body = await functionBody('similarCards');
+		assert.ok(body.includes('filterSimilarityToViewer(points, viewer, readCardVisibility)'), 'neighbours are filtered');
+		assert.ok(body.includes('viewerMayReadCard(viewer, data.card_id, readCardVisibility)'), 'the stored-vector source is gated');
+		assert.ok(/if \(!point \|\| !mayRead\)/.test(body), 'an unreadable source answers exactly as a missing one, before anything about its point');
+		assert.ok(!/cards\s*:\s*points\b/.test(body), 'no unfiltered return');
+		assert.ok(body.includes('similarPoints(sourceReadable ? data.card_id : null, vector)'), 'an unreadable source is not excluded from the window (no must_not oracle)');
+	});
+
+	it('semanticSort orders only by the embeddings of cards the caller may read', async () => {
+		const body = await functionBody('semanticSort');
+		assert.ok(body.includes('cardIDsVisibleToViewer(originalOrder, viewer, readCardVisibility)'), 'visibility is read');
+		assert.ok(/visible \? Object\.fromEntries\(Object\.entries\(allVectors\)\.filter\(\(\[cardID\]\) => visible\.has\(cardID\)\)\) : allVectors/.test(body), 'unreadable cards lose their vectors');
+		assert.ok(!/getExistingPointsVectors\(originalOrder\);/.test(body), 'no unfiltered vectors');
+	});
+
+	it('similarCardsForQuery filters its neighbours', async () => {
+		const body = await functionBody('similarCardsForQuery');
+		assert.ok(body.includes('filterSimilarityToViewer(points,'), 'neighbours are filtered');
+		assert.ok(!/cards\s*:\s*points\b/.test(body), 'no unfiltered return');
+	});
+});
+
+describe('similarity: a cached answer belongs to its asker (#685, #796)', () => {
+	it('drops every answer, query and key card alike, when permissions arrive or change', async () => {
 		const dataReducer = (await import('../../lib/src/reducers/data.js')).default;
 		const actions = await import('../../lib/src/actions.js');
 		const key = shared.querySimilarityKey('x', 'content');
 		let state = dataReducer(undefined, {type: actions.UPDATE_CARD_SIMILARITY, card_id: 'card-a', similarity: {b: 0.9}});
 		state = dataReducer(state, {type: actions.UPDATE_CARD_SIMILARITY, card_id: key, similarity: {}});
 		assert.deepStrictEqual(Object.keys(state.cardSimilarity).sort(), [key, 'card-a'].sort());
+		//A key card's answer is filtered to what its asker may read (#796):
+		//kept past sign-in, a reader's answer would hide an editor's
+		//unpublished neighbours until the card next changed.
 		const after = dataReducer(state, {type: actions.UPDATE_USER_PERMISSIONS, permissions: {remoteAI: true}});
-		assert.deepStrictEqual(Object.keys(after.cardSimilarity), ['card-a']);
-		assert.strictEqual(after.cardSimilarity['card-a'], state.cardSimilarity['card-a'], 'a key card\'s answer is untouched');
+		assert.deepStrictEqual(after.cardSimilarity, {});
 		//Nothing to drop: the state is returned as is, so no subscription re-keys.
 		assert.strictEqual(dataReducer(after, {type: actions.UPDATE_USER_PERMISSIONS, permissions: {}}), after);
+	});
+});
+
+describe('similarity: the one result filter both callables apply (#796)', () => {
+	const {filterSimilarityToViewer, viewerMayReadCard} = shared;
+	const CARDS = {
+		pub: {published: true, author: 'x'},
+		mine: {published: false, author: 'me'},
+		shared: {published: false, author: 'x', permissions: {editCard: ['me']}},
+		hidden: {published: false, author: 'x'},
+		odd: {published: 'true', author: 'x'},
+	};
+	const reader = () => {
+		const calls = [];
+		const read = async (ids) => {
+			calls.push(ids);
+			return new Map(ids.filter(id => CARDS[id]).map(id => [id, CARDS[id]]));
+		};
+		return {read, calls};
+	};
+	const POINTS = [['hidden', 0.95], ['pub', 0.9], ['gone', 0.85], ['mine', 0.8], ['shared', 0.7], ['odd', 0.6], ['', 0.5]];
+
+	it('keeps exactly the neighbours the cards read rule lets the viewer read, in order, with scores', async () => {
+		const {read, calls} = reader();
+		assert.deepStrictEqual(await filterSimilarityToViewer(POINTS, {uid: 'me', permissions: {remoteAI: true}}, read), [['pub', 0.9], ['mine', 0.8], ['shared', 0.7]]);
+		assert.strictEqual(calls.length, 1, 'one batched read');
+		assert.deepStrictEqual(calls[0], ['hidden', 'pub', 'gone', 'mine', 'shared', 'odd'], 'each distinct card once, no empty id');
+	});
+
+	it('gives a caller with no auth (anonymous readers, the commonest caller) only published cards', async () => {
+		const {read} = reader();
+		assert.deepStrictEqual(await filterSimilarityToViewer(POINTS, {uid: '', permissions: null}, read), [['pub', 0.9]]);
+	});
+
+	it('skips the read only for a viewer who may read every unpublished card', async () => {
+		for (const key of shared.PERMISSIONS_THAT_VIEW_ALL_UNPUBLISHED) {
+			const {read, calls} = reader();
+			assert.deepStrictEqual(await filterSimilarityToViewer(POINTS, {uid: 'me', permissions: {[key]: true}}, read), POINTS, key);
+			assert.strictEqual(calls.length, 0, key);
+		}
+		const {read, calls} = reader();
+		await filterSimilarityToViewer(POINTS, {uid: 'me', permissions: {remoteAI: true, admin: false}}, read);
+		assert.strictEqual(calls.length, 1, 'AI permission alone does not');
+	});
+
+	it('reads nothing for nothing', async () => {
+		const {read, calls} = reader();
+		assert.deepStrictEqual(await filterSimilarityToViewer([], {uid: '', permissions: null}, read), []);
+		assert.deepStrictEqual(await filterSimilarityToViewer([['', 1]], {uid: '', permissions: null}, read), []);
+		assert.strictEqual(calls.length, 0);
+	});
+
+	it('names the readable ids once, or null for a viewer who may read them all', async () => {
+		const {cardIDsVisibleToViewer} = shared;
+		const {read, calls} = reader();
+		assert.deepStrictEqual([...await cardIDsVisibleToViewer(['hidden', 'pub', 'pub', 'gone', 'mine', ''], {uid: 'me', permissions: null}, read)].sort(), ['mine', 'pub']);
+		assert.deepStrictEqual(calls, [['hidden', 'pub', 'gone', 'mine']]);
+		assert.strictEqual(await cardIDsVisibleToViewer(['hidden'], {uid: 'me', permissions: {admin: true}}, read), null);
+		assert.strictEqual(calls.length, 1);
+	});
+
+	it('gates the source card by the same rule: an unreadable or missing card is not a key card', async () => {
+		const {read} = reader();
+		const anon = {uid: '', permissions: null};
+		const me = {uid: 'me', permissions: {}};
+		assert.strictEqual(await viewerMayReadCard(anon, 'pub', read), true);
+		assert.strictEqual(await viewerMayReadCard(anon, 'hidden', read), false, 'an anonymous caller may not name an unpublished card');
+		assert.strictEqual(await viewerMayReadCard(anon, 'mine', read), false);
+		assert.strictEqual(await viewerMayReadCard(me, 'mine', read), true, 'an author may');
+		assert.strictEqual(await viewerMayReadCard(me, 'shared', read), true, 'a per-card editor may');
+		assert.strictEqual(await viewerMayReadCard(me, 'hidden', read), false);
+		assert.strictEqual(await viewerMayReadCard(me, 'gone', read), false);
+		assert.strictEqual(await viewerMayReadCard(me, '', read), false);
+		const {read: unread, calls} = reader();
+		assert.strictEqual(await viewerMayReadCard({uid: 'me', permissions: {viewUnpublished: true}}, 'hidden', unread), true);
+		assert.strictEqual(calls.length, 0, 'a privileged viewer costs no read');
 	});
 });
 
