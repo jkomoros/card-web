@@ -53,7 +53,7 @@ It will:
 - download the exporter
 - say `Signing in to card-web (thecompendium.cards). Your browser will open:
   sign in there and choose Allow.`, print the address it opens (a
-  `https://thecompendium.cards/connect?...` link), and open it in your
+  `https://thecompendium.cards/connect.html?...` link), and open it in your
   browser. If no browser window appears, copy that address into your browser
   yourself. If the page says 404, or asks you to use this tab instead of another
   Compendium tab, reload it (⌘⇧R), or press **Reload** on its "Update ready"
@@ -269,7 +269,9 @@ pick it up only when `VERSION` in `install.sh` names that tag (or someone sets
     per thousand cards counted.
 - Sign-in (`card-web-export login [--site HOST] [--key-file F] [--no-browser]`,
   `login.ts`): the CLI listens on 127.0.0.1 at an ephemeral port and opens
-  `https://<site>/connect?port=<port>&state=<state>` (state: 32 random bytes).
+  `https://<site>/connect.html?port=<port>&state=<state>` (state: 32 random bytes;
+  connect.html rather than the app's /connect route, so a browser holding an
+  older cached app still gets the current page).
   That page has the user sign in and choose Allow or Cancel, then does a
   top-level form POST to `http://127.0.0.1:<port>/callback` with `state` and
   either `key` (the `cwk1.` encoding of `shared/connector-key.ts`) or

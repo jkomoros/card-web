@@ -146,9 +146,9 @@ describe('export: login arguments', () => {
 		assert.throws(() => normalizeSite('example.cards/connect'), /host name/);
 		assert.throws(() => normalizeSite('evil.com?x=1'), /host name/);
 		assert.throws(() => normalizeSite(''), /host name/);
-		assert.strictEqual(connectURL('thecompendium.cards', 5123, 'abc_-'), 'https://thecompendium.cards/connect?port=5123&state=abc_-');
-		assert.strictEqual(connectURL('localhost:8088', 5123, 's'), 'http://localhost:8088/connect?port=5123&state=s');
-		assert.strictEqual(connectURL('127.0.0.1:8088', 5123, 's'), 'http://127.0.0.1:8088/connect?port=5123&state=s');
+		assert.strictEqual(connectURL('thecompendium.cards', 5123, 'abc_-'), 'https://thecompendium.cards/connect.html?port=5123&state=abc_-');
+		assert.strictEqual(connectURL('localhost:8088', 5123, 's'), 'http://localhost:8088/connect.html?port=5123&state=s');
+		assert.strictEqual(connectURL('127.0.0.1:8088', 5123, 's'), 'http://127.0.0.1:8088/connect.html?port=5123&state=s');
 	});
 
 	it('defaults to the production site and the installer\'s key file', () => {
@@ -202,12 +202,12 @@ describe('export: login listener', function() {
 			keyFile,
 			openBrowser: url => opened = url,
 			drive: async ({ port, state, url }) => {
-				assert.strictEqual(url, `https://example.cards/connect?port=${port}&state=${state}`);
+				assert.strictEqual(url, `https://example.cards/connect.html?port=${port}&state=${state}`);
 				return { port, res: await request({ port, form: { state, key: KEY } }) };
 			},
 		});
 		assert.strictEqual(code, 0, logs.join('\n'));
-		assert.match(opened, /^https:\/\/example\.cards\/connect\?port=\d+&state=[A-Za-z0-9_-]{43}$/);
+		assert.match(opened, /^https:\/\/example\.cards\/connect\.html\?port=\d+&state=[A-Za-z0-9_-]{43}$/);
 		assert.strictEqual(driven.res.redirect.status, 303, 'Post/Redirect/GET: a reload must not re-send the key');
 		assert.strictEqual(driven.res.redirect.location, `http://127.0.0.1:${driven.port}/done`);
 		assert.strictEqual(driven.res.redirect.text, '');
@@ -501,7 +501,7 @@ fetch('http://127.0.0.1:' + url.searchParams.get('port') + '/callback', { method
 			drive: ({ port, state }) => request({ port, form: { state, key: KEY } }),
 		});
 		assert.strictEqual(code, 0);
-		assert.match(logs[0], /open this address in your browser:\n\n {2}https:\/\/example\.cards\/connect\?port=\d+&state=/);
+		assert.match(logs[0], /open this address in your browser:\n\n {2}https:\/\/example\.cards\/connect\.html\?port=\d+&state=/);
 	});
 });
 
@@ -515,7 +515,7 @@ describe('export: login end to end with a stand-in connect page', function() {
 		//does (contract v1, step 3).
 		const connectPage = await listen((req, res) => {
 			const url = new URL(req.url, 'http://x');
-			assert.strictEqual(url.pathname, '/connect');
+			assert.strictEqual(url.pathname, '/connect.html');
 			const port = url.searchParams.get('port');
 			const state = url.searchParams.get('state');
 			const esc = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

@@ -2,7 +2,7 @@
 //key around.
 //
 //The CLI listens on 127.0.0.1 (an ephemeral port) and opens
-//https://<site>/connect?port=<port>&state=<state>. That page makes the user
+//https://<site>/connect.html?port=<port>&state=<state>. That page makes the user
 //sign in to card-web and choose Allow or Cancel; either way it does a
 //top-level form POST back to http://127.0.0.1:<port>/callback with `state`
 //and either `key` (the cwk1 connector key) or `error=access_denied`. The CLI
@@ -104,8 +104,11 @@ const isLoopbackHost = (site: string): boolean => {
 	return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost');
 };
 
+//connect.html, not the /connect route: the service worker of an older
+//deploy sends root-level .html paths to the network, so a browser holding a
+//cached older app still loads the current page on its first visit (#800).
 export const connectURL = (site: string, port: number, state: string): string =>
-	`${isLoopbackHost(site) ? 'http' : 'https'}://${site}/connect?port=${port}&state=${encodeURIComponent(state)}`;
+	`${isLoopbackHost(site) ? 'http' : 'https'}://${site}/connect.html?port=${port}&state=${encodeURIComponent(state)}`;
 
 //The installer's key file. CARD_WEB_EXPORT_HOME moves it, as it does for
 //install.sh.
