@@ -200,6 +200,8 @@ export const startListener = (options: ListenerOptions): Promise<Listener> => ne
 	let graceTimer: NodeJS.Timeout | null = null;
 	//Once signed in: what GET /done shows, and the outcome it completes.
 	let succeeded: LoginOutcome | null = null;
+	//A key is being verified (for an honest timeout message).
+	let verifying = false;
 	let port = 0;
 
 	const finish = (result: LoginOutcome) => {
@@ -311,11 +313,21 @@ export const startListener = (options: ListenerOptions): Promise<Listener> => ne
 			//Keep the browser waiting for the truth: "Connected" only once
 			//the key is verified and saved. The overall deadline keeps
 			//running: a verification that never answers still ends.
+			//If the tab goes away meanwhile, nobody will read the answer:
+			//finish as soon as the verification does, with its real outcome.
+			let browserGone = false;
+			res.on('close', () => { browserGone = true; });
+			verifying = true;
 			options.accept(keys[0].trim(), payload, () => !settled).then(() => {
+				verifying = false;
 				if (settled) return;
 				succeeded = { ok: true, payload };
 				if (timer) clearTimeout(timer);
 				const result = succeeded;
+				if (browserGone) {
+					finish(result);
+					return;
+				}
 				graceTimer = setTimeout(() => finish(result), DONE_GRACE_MS);
 				res.writeHead(303, {
 					'Location': `http://127.0.0.1:${port}/done`,
@@ -326,9 +338,15 @@ export const startListener = (options: ListenerOptions): Promise<Listener> => ne
 				});
 				res.end();
 			}, err => {
+				verifying = false;
 				const message = (err as Error).message || String(err);
 				if (settled) return;
-				answerAndFinish(res, 400, pageRefused(escapeHTML(message)), { ok: false, reason: 'unverified', message });
+				const result: LoginOutcome = { ok: false, reason: 'unverified', message };
+				if (browserGone) {
+					finish(result);
+					return;
+				}
+				answerAndFinish(res, 400, pageRefused(escapeHTML(message)), result);
 			});
 		});
 	});
@@ -339,11 +357,19 @@ export const startListener = (options: ListenerOptions): Promise<Listener> => ne
 	server.listen(0, '127.0.0.1', () => {
 		const address = server.address();
 		port = typeof address === 'object' && address ? address.port : 0;
-		timer = setTimeout(() => finish({ ok: false, reason: 'timeout', message: `No answer from the browser within ${describeDuration(options.timeoutMs)}.` }), options.timeoutMs);
+		timer = setTimeout(() => finish({
+			ok: false,
+			reason: 'timeout',
+			message: verifying
+				? `card-web's sign-in service did not answer within ${describeDuration(options.timeoutMs)}, so nothing was saved.`
+				: `No answer from the browser within ${describeDuration(options.timeoutMs)}.`,
+		}), options.timeoutMs);
 		resolveListener({
 			port,
 			outcome,
-			abort: () => finish({ ok: false, reason: 'aborted', message: 'Stopped before the browser answered.' }),
+			//Once the key is saved (waiting out the /done grace), stopping
+			//changes nothing: it is signed in, and says so.
+			abort: () => finish(succeeded || { ok: false, reason: 'aborted', message: 'Stopped before the browser answered.' }),
 		});
 	});
 });
@@ -364,9 +390,9 @@ export interface LoginEnvironment {
 	onListening?: (info: { port: number, state: string, url: string }) => void;
 }
 
-//CARD_WEB_OPEN_CMD names another program to open the URL with (it gets the
-//URL as its one argument): a particular browser, or a stand-in in tests of
-//install.sh.
+//CARD_WEB_OPEN_CMD names another program to open the URL with: a path or
+//command name with no arguments (it is run without a shell, and gets the URL
+//as its one argument). A stand-in browser in tests of install.sh, say.
 const defaultOpenBrowser = (url: string, env: Record<string, string | undefined>): void => {
 	const command = env.CARD_WEB_OPEN_CMD || (process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? '' : 'xdg-open');
 	if (!command) return;

@@ -23,7 +23,8 @@
 #   CARD_WEB_SITE           the card-web site to sign in to (default thecompendium.cards)
 #   CARD_WEB_EXPORT_VERSION which release to install (default below)
 #   CARD_WEB_OPEN_CMD       program to open the sign-in address with (default
-#                           `open`; it gets the address as its one argument)
+#                           `open`): a program, no arguments; it gets the
+#                           address as its one argument
 # For automated tests only, CARD_WEB_KEY supplies a sign-in directly instead
 # of the browser step.
 #

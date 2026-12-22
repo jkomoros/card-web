@@ -23,6 +23,7 @@ import {
 	newState,
 	DEFAULT_SITE,
 	DEFAULT_LOGIN_TIMEOUT_MS,
+	startListener,
 } from '../../lib/tools/export/login.js';
 
 import {
@@ -389,13 +390,83 @@ describe('export: login listener', function() {
 				req.end(body);
 				while (secure.calls.length === 0) await new Promise(r => setTimeout(r, 5));
 				req.destroy();
+				//Let the listener see the tab go before verification answers.
+				await new Promise(r => setTimeout(r, 50));
 				release();
 			},
 		});
 		assert.strictEqual(code, 0, logs.join('\n'));
-		assert.ok(Date.now() - started < 15000, 'ended after the /done grace period, not never');
+		assert.ok(Date.now() - started < 3000, 'ended as soon as verification did, not after the /done grace period');
 		assert.strictEqual(fs.readFileSync(keyFile, 'utf-8'), KEY + '\n');
 		assert.match(logs.at(-1), /Signed in to example\.cards/);
+	});
+
+	it('a tab closed while a refused key is verified ends at once, with the real reason', async () => {
+		secure = await fakeSecureToken(async () => { await new Promise(r => setTimeout(r, 300)); return [400, { error: { message: 'TOKEN_EXPIRED' } }]; });
+		const keyFile = tmpKeyFile();
+		const started = Date.now();
+		const { code, logs } = await login({
+			endpoint: secure.endpoint,
+			keyFile,
+			timeoutMs: 5000,
+			drive: async ({ port, state }) => {
+				const body = new URLSearchParams({ state, key: KEY }).toString();
+				const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/callback', headers: { Host: `127.0.0.1:${port}`, 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) } });
+				req.on('error', () => {});
+				req.end(body);
+				while (secure.calls.length === 0) await new Promise(r => setTimeout(r, 5));
+				req.destroy();
+			},
+		});
+		assert.strictEqual(code, 1);
+		assert.ok(Date.now() - started < 2500, `ended when verification did, not at the deadline (${Date.now() - started} ms)`);
+		assert.match(logs.at(-1), /Not signed in: card-web refused the sign-in \(TOKEN_EXPIRED\)/);
+		assert.ok(!fs.existsSync(keyFile));
+	});
+
+	it('stopping after the key is saved (waiting for /done) still reports signed in', async () => {
+		const saved = [];
+		const listener = await startListener({ state: 'S'.repeat(43), timeoutMs: 10000, accept: async (key) => { saved.push(key); } });
+		const res = await request({ port: listener.port, form: { state: 'S'.repeat(43), key: KEY }, follow: false });
+		assert.strictEqual(res.status, 303);
+		listener.abort();
+		const outcome = await listener.outcome;
+		assert.strictEqual(outcome.ok, true, 'the key is saved, so it is signed in');
+		assert.deepStrictEqual(saved, [KEY]);
+		assert.ok(await portIsClosed(listener.port));
+	});
+
+	it('the command exits promptly when stopped while verification hangs', async function() {
+		//Through the real entry point, as a separate process: a pending
+		//token request must not keep it alive once the outcome is decided.
+		const hanging = await listen(() => { /* never answers */ });
+		const keyFile = tmpKeyFile();
+		const { spawn } = await import('child_process');
+		const child = spawn(process.execPath, [new URL('../../lib/tools/export/main.js', import.meta.url).pathname, 'login', '--no-browser', '--site', 'example.cards', '--key-file', keyFile], {
+			env: { ...process.env, CARD_WEB_EXPORT_SECURETOKEN_URL: `http://127.0.0.1:${hanging.address().port}` },
+			stdio: ['ignore', 'ignore', 'pipe'],
+		});
+		let stderr = '';
+		const url = await new Promise((resolve, reject) => {
+			child.stderr.on('data', c => {
+				stderr += c;
+				const m = /https:\/\/example\.cards\/connect\.html\?port=(\d+)&state=([A-Za-z0-9_-]+)/.exec(stderr);
+				if (m) resolve(m);
+			});
+			child.on('exit', () => reject(new Error('exited early: ' + stderr)));
+		});
+		request({ port: Number(url[1]), form: { state: url[2], key: KEY } }).catch(() => {});
+		//Wait until the verification request is in flight, then stop.
+		await new Promise(r => setTimeout(r, 500));
+		const started = Date.now();
+		child.kill('SIGINT');
+		const exitCode = await new Promise(resolve => child.on('exit', code => resolve(code)));
+		const tookMs = Date.now() - started;
+		await closeServer(hanging);
+		assert.strictEqual(exitCode, 1, stderr);
+		assert.ok(tookMs < 3000, `exited in ${tookMs} ms`);
+		assert.match(stderr, /Not signed in: Stopped before the browser answered/);
+		assert.ok(!fs.existsSync(keyFile));
 	});
 
 	it('a timeout during verification saves nothing, matching what it reports', async () => {
@@ -414,7 +485,7 @@ describe('export: login listener', function() {
 			},
 		});
 		assert.strictEqual(code, 1);
-		assert.match(logs.at(-1), /Not signed in: No answer from the browser/);
+		assert.match(logs.at(-1), /Not signed in: card-web's sign-in service did not answer within \d+ seconds, so nothing was saved\./);
 		//The verification answers only now, after the deadline.
 		release();
 		await new Promise(r => setTimeout(r, 200));
