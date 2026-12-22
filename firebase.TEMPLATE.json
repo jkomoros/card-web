@@ -34,6 +34,30 @@
         ]
       },
       {
+        "//": "/connect hands the user's credential to the export tool on 127.0.0.1 (docs/export-tool-login.md). connect-view already refuses to act when framed, but that is JavaScript only; this header makes the browser refuse to frame the page at all, so a clickjacking page cannot even display it.",
+        "source": "/connect",
+        "headers": [
+          {
+            "key": "Content-Security-Policy",
+            "value": "frame-ancestors 'none'"
+          }
+        ]
+      },
+      {
+        "//": "The export tool's door (tools/build-connect-shell.cjs): the same framing refusal as /connect, and never answered from the HTTP cache, so the entry URL it carries is always the current build's.",
+        "source": "/connect.html",
+        "headers": [
+          {
+            "key": "Content-Security-Policy",
+            "value": "frame-ancestors 'none'"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
         "source": "/lib/src/worker/corpus-worker.js",
         "headers": [
           {

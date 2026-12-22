@@ -118,6 +118,66 @@ describe('the beforeunload guard, mounted for real (#770)', () => {
 		}
 	});
 
+	//Found on DEV by the export tool's login: the /connect tab, opened while
+	//Compendium was open elsewhere, saw the other tab's durable save record in
+	//the shared localStorage, so Allow's form POST raised "Leave site?" and
+	//declining it cancelled the POST. connect-view marks its own answer as an
+	//intended exit (src/intended-exit.ts).
+	describe('an intended exit', () => {
+		let intendedExit;
+
+		before(async () => {
+			intendedExit = await import('../../lib/src/intended-exit.js');
+		});
+
+		afterEach(() => {
+			intendedExit.clearIntendedExit();
+			dom.window.localStorage.removeItem('card-web-pending-multi-edit-v1');
+		});
+
+		it('is not stopped by another tab\u2019s durable save record', () => {
+			dom.window.localStorage.setItem('card-web-pending-multi-edit-v1', JSON.stringify({kind: 'harness'}));
+			element.stateChanged(stateWith());
+			assert.strictEqual(fireBeforeUnload().defaultPrevented, true, 'precondition: a shared durable record arms the guard in any tab');
+			intendedExit.markIntendedExit();
+			assert.strictEqual(fireBeforeUnload().defaultPrevented, false);
+		});
+
+		it('is not stopped by pending modifications either', () => {
+			element.stateChanged(stateWith({data: {pendingModificationCount: 2}}));
+			intendedExit.markIntendedExit();
+			assert.strictEqual(fireBeforeUnload().defaultPrevented, false);
+		});
+
+		it('never overrides an open editor', () => {
+			element.stateChanged(stateWith({editing: true}));
+			intendedExit.markIntendedExit();
+			assert.strictEqual(fireBeforeUnload().defaultPrevented, true);
+		});
+
+		it('is spent by the first exit, so it cannot disarm a later one', () => {
+			element.stateChanged(stateWith({data: {pendingModificationCount: 2}}));
+			intendedExit.markIntendedExit();
+			assert.strictEqual(fireBeforeUnload().defaultPrevented, false, 'the asked-for exit');
+			assert.strictEqual(fireBeforeUnload().defaultPrevented, true, 'the next exit is guarded again');
+		});
+
+		it('is spent even by an exit the guard would not have stopped', () => {
+			element.stateChanged(stateWith());
+			intendedExit.markIntendedExit();
+			assert.strictEqual(fireBeforeUnload().defaultPrevented, false);
+			element.stateChanged(stateWith({data: {pendingModificationCount: 2}}));
+			assert.strictEqual(fireBeforeUnload().defaultPrevented, true);
+		});
+
+		it('guards again once cleared', () => {
+			element.stateChanged(stateWith({data: {pendingModificationCount: 2}}));
+			intendedExit.markIntendedExit();
+			intendedExit.clearIntendedExit();
+			assert.strictEqual(fireBeforeUnload().defaultPrevented, true);
+		});
+	});
+
 	it('the guard reads live state: closing the editor disarms it', () => {
 		element.stateChanged(stateWith({editing: true}));
 		assert.strictEqual(fireBeforeUnload().defaultPrevented, true);
