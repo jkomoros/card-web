@@ -83,7 +83,9 @@ straight from the browser to the tool on the same machine.
      send it again.
    - On `error`, or on a wrong `state`, it answers with a sentence saying so.
      A wrong `state` gets `400`.
-   - It then shuts the server down, and also gives up after about 5 minutes.
+   - It then shuts the server down, and also gives up after 15 minutes (long
+     enough for someone who must find the tab and sign in; the state is
+     single-use, so the window adds little risk).
 
    Before answering, the CLI verifies the key with one token exchange.
    So "Connected" means the key works and has been saved; a key that fails

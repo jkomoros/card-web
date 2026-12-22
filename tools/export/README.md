@@ -32,14 +32,12 @@ If it says `command not found`, or the number is below 20, install Node first
 (from <https://nodejs.org>, the "LTS" download), then close and reopen
 Terminal and check again.
 
-### 2. Get your connector key from card-web
+### 2. Make sure the Compendium owner has let you in
 
-1. Open card-web in your browser and sign in.
-2. Choose **Connect an export tool**.
-3. Copy the key it shows. It is one long line starting with `cwk1.`
-
-Treat the key like a password: anyone who has it can read the cards you can
-see. Don't email it or paste it anywhere except the installer.
+Sign in to <https://thecompendium.cards> once, with your Google account, and
+tell the owner you have. They look up your account and give it permission to
+read the cards (see "Letting someone in" below). You only need to do this
+once. Without it, the export still works but sees only published cards.
 
 ### 3. Run the installer
 
@@ -53,8 +51,20 @@ It will:
 
 - say which Node it found: `Using Node v22.3.0 at /usr/local/bin/node`
 - download the exporter
-- ask: `Key:` — paste the key and press Return. **Nothing appears as you
-  paste.** That is on purpose.
+- say `Signing in to card-web (thecompendium.cards). Your browser will open:
+  sign in there and choose Allow.`, print the address it opens (a
+  `https://thecompendium.cards/connect.html?...` link), and open it in your
+  browser. If no browser window appears, copy that address into your browser
+  yourself. If the page says 404, or asks you to use this tab instead of another
+  Compendium tab, reload it (⌘⇧R), or press **Reload** on its "Update ready"
+  banner: your browser was showing an older copy of card-web.
+- in the browser: sign in with your Google account if asked, then choose
+  **Allow**. The page then says `Connected. You can close this tab and return
+  to the terminal.` Back in Terminal it prints
+  `Signed in to thecompendium.cards as you@example.com. Saved to ...`. It waits up to 15
+  minutes for you (if that runs out, just run the installer again for a new
+  link); choosing **Cancel** stops the install without changing
+  anything.
 - ask: `Folder for your notes [/Users/you/Documents/card-web-notes]:` — press
   Return to accept, or type another folder
 - export your cards once, right away, and print a line like:
@@ -77,27 +87,34 @@ It will:
 "published only" means your account sees published cards. If your account may
 also see unpublished cards, it says "published and unpublished".
 
+The sign-in is stored only on this Mac, readable only by you
+(`~/Library/Application Support/card-web-export/key`). Nothing is shown or
+copied anywhere. Don't send that file to anyone: it lets whoever has it read
+the cards you can see.
+
 ### 4. Add the folder in Weaver
 
 In Weaver, go to **Connectors → Notes folder** and add the folder the installer
 printed (for example `/Users/you/Documents/card-web-notes`).
 
-### Installing without prompts (for an agent)
+### Installing on someone's behalf (for an agent)
 
-Everything the installer asks can be given up front. This is the same install,
-with nothing typed interactively:
+An agent can run every step above. The one step it cannot do is the person's
+own: when the browser opens, **they** sign in and choose Allow. Tell them that
+is coming before you run the installer. The folder question can be answered
+up front:
 
 ```bash
-CARD_WEB_KEY='cwk1.…the whole key…' \
 CARD_WEB_OUTPUT_DIR="$HOME/Documents/card-web-notes" \
   bash -c "$(curl -fsSL https://raw.githubusercontent.com/jkomoros/card-web/master/tools/export/install.sh)"
 ```
 
-Optional: `CARD_WEB_COLLECTION` picks which cards to export. The default is
-`everything/bits-and-bobs`, the cards tagged bits-and-bobs that the account
-can see. Use `everything` for every card the account can see (needed on a
-card-web site that has no bits-and-bobs tag). The installer
-exits non-zero, with a one-line reason, if anything is wrong.
+The installer prints the address it opened; if the person's browser did not
+come up, give them that address to open. Optional: `CARD_WEB_COLLECTION` picks
+which cards to export. The default is `everything/bits-and-bobs`, the cards
+tagged bits-and-bobs that the account can see. Use `everything` for every card
+the account can see (needed on a card-web site that has no bits-and-bobs tag).
+The installer exits non-zero, with a one-line reason, if anything is wrong.
 
 ---
 
@@ -137,17 +154,19 @@ launchctl kickstart "gui/$(id -u)/com.card-web.export"
 
 ## When something goes wrong
 
-**The log says `Your card-web connector key no longer works (...)`.**
-The key was turned off: you signed out everywhere, an admin revoked it, or the
-account changed. Make a new key in card-web (**Connect an export tool**) and
-run the installer again. It will offer to replace the key.
+**The log says `Your card-web sign-in for card-web-export no longer works (...)`.**
+The sign-in was turned off: you signed out everywhere, an admin revoked it, or
+the account changed. Run the installer again: it notices, opens the browser,
+and you sign in and choose Allow again. (To sign in again even when nothing is
+wrong, for example as another account, add `--relogin`:
+`curl -fsSL https://raw.githubusercontent.com/jkomoros/card-web/master/tools/export/install.sh | bash -s -- --relogin`.)
 
 **`Node.js was not found` or `is too old`.** Install Node 20 or newer (step 1)
 and run the installer again.
 
 **You updated or removed Node** (or switched versions with a version manager).
 The schedule runs the exact Node the installer found. Run the installer again
-so it picks up the current one. Your key and folder are kept.
+so it picks up the current one. Your sign-in and folder are kept.
 
 **The log shows `Operation not permitted` writing the notes folder.**
 macOS can block background programs from writing inside `Documents`. Either
@@ -169,17 +188,33 @@ curl -fsSL https://raw.githubusercontent.com/jkomoros/card-web/master/tools/expo
 ```
 
 **Expected:** `card-web-export is uninstalled: the schedule, the exporter,
-your key and its cache are gone.` Your notes folder is not deleted. Remove it
+your sign-in and its cache are gone.` Your notes folder is not deleted. Remove it
 yourself if you want it gone. Then also remove the folder from Weaver.
 
 ---
 
 ## For the card-web owner
 
-### Revoking a key
+### Letting someone in
 
-A connector key is a Firebase refresh token for one user. To kill every key a
-user has minted:
+The export reads only what the person's own account may read, so to give
+someone the unpublished cards too:
+
+1. Ask them to sign in to the Compendium once with their Google account and
+   tell you when they have. (That creates their account; there is nothing to
+   send you but "done".)
+2. In the Firebase console, open the project → **Authentication** →
+   **Users**, find their email, and copy the **User UID** next to it.
+3. In card-web, open **/permissions**, press **+**, paste the uid, and tick
+   **viewUnpublished**.
+
+Their next export (or the installer's first one) says "published and
+unpublished".
+
+### Revoking a sign-in
+
+An export sign-in is a Firebase refresh token for one user. To kill every one
+a user has:
 
 ```bash
 npx tsx tools/revoke-sessions.ts --uid <uid> --dev    # or --prod
@@ -189,15 +224,16 @@ This signs that user out of card-web **everywhere** (every browser and
 device), and they can sign in again whenever they like. Sessions already open
 keep working until their current ID token expires, within the hour. The
 exporter does a fresh token exchange on every run, so its next run fails at
-once with exit code 3 and the "no longer works" message. The user then needs a
-new key.
+once with exit code 3 and the "no longer works" message. The user then signs in
+again (`card-web-export login`, or re-running the installer). To keep them out,
+also untick their permissions.
 
 ### Releasing a new version of the exporter
 
 The installer downloads a pinned GitHub Release. To publish one:
 
 ```bash
-git tag export-v1.0.0 && git push origin export-v1.0.0
+git tag export-v1.1.0 && git push origin export-v1.1.0
 ```
 
 The `export-release` workflow tests the export core, bundles
@@ -231,9 +267,26 @@ pick it up only when `VERSION` in `install.sh` names that tag (or someone sets
     install.sh, since markdown carries none of those fields.
   - A steady-state run costs a few document reads plus about one billed read
     per thousand cards counted.
-- CLI:
+- Sign-in (`card-web-export login [--site HOST] [--key-file F] [--no-browser]`,
+  `login.ts`): the CLI listens on 127.0.0.1 at an ephemeral port and opens
+  `https://<site>/connect.html?port=<port>&state=<state>` (state: 32 random bytes;
+  connect.html rather than the app's /connect route, so a browser holding an
+  older cached app still gets the current page).
+  That page has the user sign in and choose Allow or Cancel, then does a
+  top-level form POST to `http://127.0.0.1:<port>/callback` with `state` and
+  either `key` (the `cwk1.` encoding of `shared/connector-key.ts`) or
+  `error=access_denied`. The CLI accepts only that POST, checks the state in
+  constant time and once, verifies the key with one token exchange, writes it
+  to the key file (0600, atomically) and stops. A top-level navigation to a
+  loopback address needs no CORS or Private Network Access headers, so none
+  are sent. Default site `thecompendium.cards`; default key file the
+  installer's.
+- Export CLI:
   `card-web-export --key-file F --collection URL --state-dir D [--ndjson F] [--markdown D] [--full] [--full-refresh-days N]`.
-  Exit codes: 0 ok, 2 usage, 3 the key is dead, 1 anything else. Build it
+  The key file holds one `cwk1.` line (what `login` writes; the loom
+  card_web connector reads the same file). `CARD_WEB_KEY` in the environment
+  may hold the same string instead, for CI and automated tests.
+  Exit codes: 0 ok, 2 usage, 3 the sign-in is dead, 1 anything else. Build it
   locally with `npm run build:export` (it writes
   `dist-export/card-web-export.cjs`).
 - Markdown is `npm run mount`'s format (`tools/export/markdown.ts`), written

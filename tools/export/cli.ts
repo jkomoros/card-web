@@ -3,8 +3,11 @@
 //of `npm run mount`). Built into one dependency-free file by
 //`npm run build:export`; see tools/export/README.md.
 //
-//Exit codes: 0 ok; 2 usage; 3 the key is dead (mint a new one); 1 anything
-//else.
+//Exit codes: 0 ok; 2 usage; 3 the sign-in is dead (run `card-web-export
+//login` again); 1 anything else.
+//
+//`card-web-export login` (login.ts) signs in through the browser and saves
+//the key file this reads.
 
 import * as crypto from 'crypto';
 import * as fs from 'fs';
@@ -54,6 +57,10 @@ import {
 } from './serialize.js';
 
 import {
+	runLogin,
+} from './login.js';
+
+import {
 	writeFileAtomic,
 	writeMarkdownDir,
 	writeNdjson,
@@ -66,12 +73,16 @@ export const EXIT_USAGE = 2;
 const DEFAULT_FULL_REFRESH_DAYS = 7;
 const OVERLAP_MS = 5 * 60 * 1000;
 
-const USAGE = `Usage: card-web-export --collection <url> --state-dir <dir> (--ndjson <file> | --markdown <dir>)... [--key-file <file>]
+const USAGE = `Usage: card-web-export login [--site <host>] [--key-file <file>]
+       card-web-export --collection <url> --state-dir <dir> (--ndjson <file> | --markdown <dir>)... --key-file <file>
 
-Exports every card in the collection that the connector key's account can
-see. The key is read from --key-file, or from the CARD_WEB_KEY environment
-variable. Each run reads only what changed since the last one (the state
-dir holds the cache), and always writes the complete set.
+\`login\` signs this computer in to card-web through your browser and saves
+the sign-in to a key file (see \`card-web-export login --help\`).
+
+An export writes every card in the collection that the signed-in account can
+see. The sign-in is read from --key-file. Each run reads only what changed
+since the last one (the state dir holds the cache), and always writes the
+complete set.
 
   --collection <url>       e.g. everything/bits-and-bobs  (supported filters:
                            published, unpublished, type-<name>, <tag>)
@@ -83,7 +94,8 @@ dir holds the cache), and always writes the complete set.
   --full-refresh-days <n>  re-read everything at least this often (default ${DEFAULT_FULL_REFRESH_DAYS};
                            0 = never) to refresh counters that edits don't bump
 
-Exit codes: 0 ok, 2 usage, 3 the key no longer works, 1 other failure.`;
+Exit codes: 0 ok, 2 usage, 3 the sign-in no longer works (run login again),
+1 other failure.`;
 
 export interface CLIArgs {
 	keyFile: string;
@@ -155,7 +167,7 @@ const LOCK_FILE = 'lock';
 interface StoredCredentials {
 	uid: string;
 	//sha256 of the refresh token in the key this rotation descends from: a
-	//newly pasted key (a different token) supersedes what is stored.
+	//new key (a new login: a different token) supersedes what is stored.
 	keyTokenHash: string;
 	refreshToken: string;
 }
@@ -242,6 +254,10 @@ export interface RunEnvironment {
 	//--help (stdout by default).
 	print?: (message: string) => void;
 	retryPolicy?: RetryPolicy;
+	//For `login` (see LoginEnvironment).
+	openBrowser?: (url: string) => void;
+	loginTimeoutMs?: number;
+	onListening?: (info: { port: number, state: string, url: string }) => void;
 }
 
 const readKey = (args: CLIArgs, env: Record<string, string | undefined>): ConnectorKeyPayload => {
@@ -255,18 +271,19 @@ const readKey = (args: CLIArgs, env: Record<string, string | undefined>): Connec
 	} else if (env.CARD_WEB_KEY) {
 		raw = env.CARD_WEB_KEY;
 	} else {
-		throw new UsageError('No key: pass --key-file or set CARD_WEB_KEY');
+		throw new UsageError('No sign-in: run `card-web-export login`, then pass the key file it saved with --key-file');
 	}
 	try {
 		return decodeConnectorKey(raw);
 	} catch (err) {
-		throw new UsageError(`That is not a card-web connector key: ${(err as Error).message}`);
+		throw new UsageError(`That is not a card-web sign-in (run \`card-web-export login\` again): ${(err as Error).message}`);
 	}
 };
 
 export const run = async (argv: string[], environment: RunEnvironment): Promise<number> => {
 	const log = environment.log || ((message: string) => console.error(message));
 	const now = environment.now || (() => new Date());
+	if (argv[0] === 'login') return runLogin(argv.slice(1), environment);
 	let args: CLIArgs;
 	try {
 		args = parseArgs(argv);

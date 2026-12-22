@@ -625,7 +625,7 @@ describe('export: token exchange and dead-key mapping', () => {
 			await assert.rejects(
 				exchangeRefreshToken({ apiKey: 'K', refreshToken: 'secret-token', fetch: async () => jsonResponse(400, { error: { code: 400, message: `${reason} : detail`, status: 'INVALID_ARGUMENT' } }) }),
 				(err) => err instanceof KeyDeadError && err.reason === reason
-					&& err.message === `Your card-web connector key no longer works (${reason}). Open card-web → Connect an export tool and paste a new key.`,
+					&& err.message === `Your card-web sign-in for card-web-export no longer works (${reason}). Run \`card-web-export login\` (or re-run the installer) to sign in again.`,
 			);
 		});
 	}
@@ -641,7 +641,7 @@ describe('export: token exchange and dead-key mapping', () => {
 		);
 		assert.strictEqual(deadKeyReason('INVALID_REFRESH_TOKEN'), 'INVALID_REFRESH_TOKEN');
 		assert.strictEqual(deadKeyReason('SOMETHING_ELSE TOKEN_EXPIRED'), '');
-		assert.strictEqual(keyDeadMessage('X'), 'Your card-web connector key no longer works (X). Open card-web → Connect an export tool and paste a new key.');
+		assert.strictEqual(keyDeadMessage('X'), 'Your card-web sign-in for card-web-export no longer works (X). Run `card-web-export login` (or re-run the installer) to sign in again.');
 	});
 });
 
@@ -771,7 +771,7 @@ describe('export: CLI', () => {
 		const hash = (text) => crypto.createHash('sha256').update(text).digest('hex');
 		assert.strictEqual(refreshTokenToUse(null, key), 'R0');
 		assert.strictEqual(refreshTokenToUse({ uid: 'u1', keyTokenHash: hash('R0'), refreshToken: 'R1' }, key), 'R1');
-		//A newly pasted key (a different token) wins over the stored rotation.
+		//A new key (a new login: a different token) wins over the stored rotation.
 		assert.strictEqual(refreshTokenToUse({ uid: 'u1', keyTokenHash: hash('OLD'), refreshToken: 'R1' }, key), 'R0');
 		assert.strictEqual(refreshTokenToUse({ uid: 'u2', keyTokenHash: hash('R0'), refreshToken: 'R1' }, key), 'R0');
 	});
@@ -793,7 +793,7 @@ describe('export: CLI', () => {
 			run(['--collection', 'everything', '--state-dir', stateDir, '--ndjson', path.join(stateDir, 'out.ndjson')], { env: { CARD_WEB_KEY: KEY }, log: m => logs.push(m), retryPolicy: FAST }));
 		assert.strictEqual(code, EXIT_KEY_DEAD);
 		assert.strictEqual(code, 3);
-		assert.deepStrictEqual(logs, ['Your card-web connector key no longer works (TOKEN_EXPIRED). Open card-web → Connect an export tool and paste a new key.']);
+		assert.deepStrictEqual(logs, ['Your card-web sign-in for card-web-export no longer works (TOKEN_EXPIRED). Run `card-web-export login` (or re-run the installer) to sign in again.']);
 		assert.ok(!fs.existsSync(path.join(stateDir, 'lock')), 'lock released');
 		fs.rmSync(stateDir, { recursive: true, force: true });
 	});

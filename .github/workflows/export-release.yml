@@ -57,6 +57,7 @@ jobs:
           cp dist-export/card-web-export.cjs "$RUNNER_TEMP/isolated/"
           cd "$RUNNER_TEMP/isolated"
           node card-web-export.cjs --help
+          node card-web-export.cjs login --help
           set +e
           node card-web-export.cjs --collection everything --state-dir s --ndjson o.ndjson
           code=$?
