@@ -1,32 +1,43 @@
 #!/bin/bash
 # Installs card-web-export on a Mac: downloads the single-file exporter,
-# stores your connector key privately, and schedules an hourly export of your
-# cards into a folder of markdown notes.
+# signs you in to card-web through your browser (you choose Allow there; the
+# sign-in is stored privately on this Mac and never shown), and schedules an
+# hourly export of your cards into a folder of markdown notes.
 #
 #   curl -fsSL https://raw.githubusercontent.com/jkomoros/card-web/master/tools/export/install.sh | bash
 #
-# Safe to run again (to update, or to replace the key). To remove everything:
+# Safe to run again (to update). It keeps the sign-in it already has; add
+# --relogin to sign in again (for example as another account):
+#
+#   curl -fsSL https://raw.githubusercontent.com/jkomoros/card-web/master/tools/export/install.sh | bash -s -- --relogin
+#
+# To remove everything:
 #
 #   curl -fsSL https://raw.githubusercontent.com/jkomoros/card-web/master/tools/export/install.sh | bash -s -- --uninstall
 #
-# Needs Node 20 or newer already installed. Everything can be given up front
-# instead of answering prompts (useful for an agent installing on someone's
-# behalf):
-#   CARD_WEB_KEY            the connector key (cwk1....)
+# Needs Node 20 or newer already installed. Everything but the sign-in can be
+# given up front instead of answering prompts (useful for an agent installing
+# on someone's behalf; the person still chooses Allow in their browser):
 #   CARD_WEB_OUTPUT_DIR     the notes folder (default ~/Documents/card-web-notes)
 #   CARD_WEB_COLLECTION     which cards (default: everything/bits-and-bobs)
+#   CARD_WEB_SITE           the card-web site to sign in to (default thecompendium.cards)
 #   CARD_WEB_EXPORT_VERSION which release to install (default below)
+#   CARD_WEB_OPEN_CMD       program to open the sign-in address with (default
+#                           `open`; it gets the address as its one argument)
+# For automated tests only, CARD_WEB_KEY supplies a sign-in directly instead
+# of the browser step.
 #
 # See tools/export/README.md.
 
 set -euo pipefail
 
-VERSION="${CARD_WEB_EXPORT_VERSION:-export-v1.0.0}"
+VERSION="${CARD_WEB_EXPORT_VERSION:-export-v1.1.0}"
 REPO="jkomoros/card-web"
 LABEL="${CARD_WEB_EXPORT_LABEL:-com.card-web.export}"
 APP_DIR="${CARD_WEB_EXPORT_HOME:-$HOME/Library/Application Support/card-web-export}"
 LOG_FILE="${CARD_WEB_EXPORT_LOG:-$HOME/Library/Logs/card-web-export.log}"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+SITE="${CARD_WEB_SITE:-thecompendium.cards}"
 DEFAULT_OUTPUT="$HOME/Documents/card-web-notes"
 MIN_NODE_MAJOR=20
 # Markdown carries none of the fields that change without bumping `updated`
@@ -45,12 +56,22 @@ unload_agent() {
 	launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 }
 
-if [ "${1:-}" = "--uninstall" ]; then
+UNINSTALL=0
+RELOGIN=0
+for arg in "$@"; do
+	case "$arg" in
+		--uninstall) UNINSTALL=1 ;;
+		--relogin) RELOGIN=1 ;;
+		*) fail "unknown option $arg (expected --relogin or --uninstall)" ;;
+	esac
+done
+
+if [ "$UNINSTALL" = 1 ]; then
 	unload_agent
 	rm -f "$PLIST"
 	rm -rf "$APP_DIR"
 	rm -f "$LOG_FILE"
-	say "card-web-export is uninstalled: the schedule, the exporter, your key and its cache are gone."
+	say "card-web-export is uninstalled: the schedule, the exporter, your sign-in and its cache are gone."
 	say "Your notes folder was left as it is; delete it yourself if you no longer want it."
 	exit 0
 fi
@@ -90,42 +111,38 @@ fi
 mv "$JS.download" "$JS"
 "$NODE_BIN" "$JS" --help > /dev/null || fail "the downloaded exporter does not run on this Node."
 
-# --- The key ---
+# --- The sign-in ---
 
 KEY_FILE="$APP_DIR/key"
-KEY="${CARD_WEB_KEY:-}"
-if [ -z "$KEY" ]; then
-	if [ -s "$KEY_FILE" ] && ! have_tty; then
-		say "Keeping the key already installed."
-	elif have_tty; then
-		if [ -s "$KEY_FILE" ]; then
-			say ""
-			say "A key is already installed. Paste a new key to replace it, or just press Return to keep it."
-		else
-			say ""
-			say "Paste your card-web connector key (from card-web → Connect an export tool), then press Return."
-			say "It will not be shown as you paste."
-		fi
-		printf 'Key: ' > /dev/tty
-		IFS= read -rs KEY < /dev/tty || true
-		printf '\n' > /dev/tty
-	else
-		fail "no key: set CARD_WEB_KEY, or run this in a terminal so it can ask."
-	fi
-fi
-KEY="$(printf '%s' "$KEY" | tr -d '[:space:]')"
-if [ -n "$KEY" ]; then
+LOGGED_IN=0
+# Signs in through the browser: the exporter prints the address it opens,
+# then waits (up to 5 minutes) for Allow. stdin is /dev/null so nothing it
+# runs can read this script from a `curl | bash` pipe.
+login() {
+	say ""
+	say "Signing in to card-web ($SITE). Your browser will open: sign in there and choose Allow."
+	"$NODE_BIN" "$JS" login --site "$SITE" --key-file "$KEY_FILE" < /dev/null || fail "not signed in, so nothing was set up. Run this again to retry."
+	LOGGED_IN=1
+	# A new sign-in may be another account: start the cache afresh.
+	rm -rf "$APP_DIR/state"
+}
+if [ -n "${CARD_WEB_KEY:-}" ]; then
+	# Automated tests supply a sign-in directly.
+	KEY="$(printf '%s' "$CARD_WEB_KEY" | tr -d '[:space:]')"
 	case "$KEY" in
 		cwk1.*) ;;
-		*) fail "that does not look like a card-web connector key (it should start with cwk1.)." ;;
+		*) fail "CARD_WEB_KEY does not look like a card-web sign-in (it should start with cwk1.)." ;;
 	esac
 	( umask 077; printf '%s\n' "$KEY" > "$KEY_FILE.new" )
 	mv "$KEY_FILE.new" "$KEY_FILE"
 	chmod 600 "$KEY_FILE"
-	# A new key may be for another account: start the cache afresh.
 	rm -rf "$APP_DIR/state"
+	LOGGED_IN=1
+elif [ "$RELOGIN" = 1 ] || ! grep -q '^cwk1\.' "$KEY_FILE" 2>/dev/null; then
+	login
+else
+	say "Keeping the sign-in already installed (run with --relogin to sign in again)."
 fi
-[ -s "$KEY_FILE" ] || fail "no key was given."
 
 # --- The notes folder ---
 
@@ -160,12 +177,22 @@ printf 'output=%s\ncollection=%s\n' "$OUTPUT" "$COLLECTION" > "$CONFIG"
 mkdir -p "$(dirname "$LOG_FILE")"
 say ""
 say "Exporting your cards (collection: $COLLECTION) now. The very first export reads everything, so it can take a minute..."
-set +e
-"$NODE_BIN" "$JS" --key-file "$KEY_FILE" --collection "$COLLECTION" --state-dir "$APP_DIR/state" --markdown "$OUTPUT" --full-refresh-days "$FULL_REFRESH_DAYS" 2>&1 | tee -a "$LOG_FILE"
-STATUS="${PIPESTATUS[0]}"
-set -e
+export_now() {
+	set +e
+	"$NODE_BIN" "$JS" --key-file "$KEY_FILE" --collection "$COLLECTION" --state-dir "$APP_DIR/state" --markdown "$OUTPUT" --full-refresh-days "$FULL_REFRESH_DAYS" < /dev/null 2>&1 | tee -a "$LOG_FILE"
+	STATUS="${PIPESTATUS[0]}"
+	set -e
+}
+export_now
+if [ "$STATUS" = "3" ] && [ "$LOGGED_IN" = 0 ]; then
+	# The kept sign-in has expired or was revoked: sign in again and retry.
+	say ""
+	say "The sign-in this Mac had no longer works."
+	login
+	export_now
+fi
 if [ "$STATUS" = "3" ]; then
-	fail "that key no longer works. Open card-web → Connect an export tool, make a new key, and run this again."
+	fail "card-web refused the sign-in. Run this again with --relogin to sign in again."
 elif [ "$STATUS" != "0" ]; then
 	fail "the export failed (see above, and $LOG_FILE). Nothing was scheduled. If it says the collection's filter is unsupported, set CARD_WEB_COLLECTION (e.g. CARD_WEB_COLLECTION=everything) and run this again."
 fi

@@ -10,7 +10,7 @@ import {
 	fetchText,
 } from './firestore-rest.js';
 
-//Exit code for "the key is dead; the user must mint a new one". Distinct from
+//Exit code for "the sign-in is dead; the user must sign in again". Distinct from
 //every other failure so a scheduler (or an agent) can tell "fix your key"
 //from "something broke".
 export const EXIT_KEY_DEAD = 3;
@@ -21,7 +21,7 @@ export const EXIT_KEY_DEAD = 3;
 export const DEAD_KEY_REASONS = ['TOKEN_EXPIRED', 'USER_DISABLED', 'USER_NOT_FOUND', 'INVALID_REFRESH_TOKEN'] as const;
 
 export const keyDeadMessage = (reason: string): string =>
-	`Your card-web connector key no longer works (${reason}). Open card-web → Connect an export tool and paste a new key.`;
+	`Your card-web sign-in for card-web-export no longer works (${reason}). Run \`card-web-export login\` (or re-run the installer) to sign in again.`;
 
 export class KeyDeadError extends Error {
 	readonly reason: string;
